@@ -70,8 +70,9 @@ def can_export(user: sqlite3.Row) -> bool:
 # ---------------------------------------------------------------- endpoint
 
 
-@router.get("", response_model=QuotaStatus)
+@router.get("", response_model=QuotaStatus, summary="Cek paket aktif dan sisa kuota harian")
 def my_subscription(user=Depends(current_user)):
+    """Mengembalikan tier (`free`/`pro`), batas harian, jumlah sesi terpakai hari ini (WIB), dan sisa kuota."""
     with db.tx() as con:
         return status(con, user)
 
@@ -85,13 +86,13 @@ def _set_tier(user: sqlite3.Row, tier: str) -> QuotaStatus:
         return status(con, fresh)
 
 
-@router.post("/upgrade", response_model=QuotaStatus)
+@router.post("/upgrade", response_model=QuotaStatus, summary="Upgrade paket ke Pro (simulasi)")
 def upgrade(user=Depends(current_user)):
     """SIMULASI pembayaran: langsung mengaktifkan Pro. Matikan dengan SUBSCRIPTION_SIMULATION=false."""
     return _set_tier(user, "pro")
 
 
-@router.post("/downgrade", response_model=QuotaStatus)
+@router.post("/downgrade", response_model=QuotaStatus, summary="Downgrade paket ke Free (simulasi)")
 def downgrade(user=Depends(current_user)):
     """SIMULASI: kembali ke Free."""
     return _set_tier(user, "free")

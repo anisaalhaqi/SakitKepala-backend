@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Uji Paham Belajar - Core Service",
-    "description": "\nCore service **Uji Paham Belajar**: AI sebagai pendamping belajar, bukan penyedia jawaban instan.\n\n* **Autentikasi**: pengguna app memakai `Authorization: Bearer <JWT>`; kelompok mitra memakai `X-API-Key`.\n* **Alur utama**: `POST /sessions` -> baca penjelasan -> `POST /sessions/{id}/checkpoint` -> hasil akhir terbuka.\n* **Untuk kelompok mitra**: endpoint `/public/v1/*` (Q&A konseptual per topic).\n",
+    "description": "\nCore service **Uji Paham Belajar**: AI sebagai pendamping belajar, bukan penyedia jawaban instan.\n\n## Tentang Uji Paham Belajar\n\nPengguna membaca penjelasan sebuah topik, lalu AI menguji pemahamannya lewat *logic checkpoint*\nsebelum hasil akhir dibuka. Tujuannya agar pengguna benar-benar paham, bukan sekadar menerima jawaban instan.\n\nAPI ini ditujukan untuk dua jenis konsumen:\n\n* **Aplikasi pengguna**: memakai `Authorization: Bearer <JWT>` (masa berlaku default 1 jam)\n* **Kelompok mitra**: memakai `X-API-Key` untuk akses server-ke-server\n\n## Mulai menggunakan API\n\n1. Daftar lewat `POST /api/auth/register` (email valid + password 8–128 karakter) atau login lewat `POST /api/auth/login`.\n2. Tekan **Authorize**, lalu tempel token JWT (Swagger menambahkan awalan `Bearer` otomatis).\n3. Buat sesi dengan `POST /api/sessions` dan baca `explanation` yang dikembalikan (`final_result` masih `null`, status `LOCKED`).\n4. Kirim intisari pemahaman dengan kata-kata sendiri (`summary`, 30–2000 karakter) lewat `POST /api/sessions/{sid}/checkpoint` agar `final_result` terbuka (`UNLOCKED`).\n5. Untuk kelompok mitra: minta `X-API-Key` ke tim, lalu pakai endpoint `/api/public/v1/*` (Q&A konseptual per topic).\n\n## Aturan data penting\n\n| Topik | Perilaku layanan |\n|---|---|\n| Hasil akhir (`final_result`) | Terbuka (`UNLOCKED`) hanya setelah lolos *logic checkpoint* (maks. 3 percobaan per sesi; habis -> terkunci permanen dengan `locked_final: true`). Ringkasan dengan kemiripan >= 60% potongan 5-kata terhadap penjelasan ditolak sebagai salinan mentah. |\n| Autentikasi & privasi | Aplikasi pengguna memakai JWT (`Authorization: Bearer <JWT>`), kelompok mitra memakai `X-API-Key`. Pengguna hanya dapat mengakses sesi miliknya sendiri (`404` bila milik pengguna lain). |\n| Kuota | Paket **Free**: maksimal **5 sesi/hari** (reset pukul 00:00 WIB) dan tetap bisa menyalin hasil setelah `UNLOCKED` (`copy_enabled: true`). Paket **Pro**: sesi **tanpa batas harian** (`limit: null`) serta akses ekspor hasil akhir & catatan pemahaman. |\n| Langganan | Endpoint `/api/subscription/upgrade` dan `/api/subscription/downgrade` langsung mengubah paket (`free` <-> `pro`) dalam mode simulasi (`SUBSCRIPTION_SIMULATION=true`). Jika `false`, endpoint mengembalikan `403`. |\n\n## Ketahanan integrasi\n\n* **Format error**: Error umum FastAPI mengembalikan `{\"detail\": \"<pesan>\"}`, sedangkan error bisnis terstruktur mengembalikan `{\"detail\": {\"code\": \"<KODE>\", \"message\": \"<pesan>\"}}`:\n  * `401`: Token JWT / `X-API-Key` tidak ada, salah, atau kedaluwarsa.\n  * `403`: `LOCKED` (belum lolos checkpoint), `PRO_REQUIRED` (ekspor khusus Pro), atau simulasi langganan dimatikan.\n  * `404`: Sesi tidak ditemukan atau bukan milik pengguna.\n  * `409`: `ALREADY_UNLOCKED` (sesi sudah terbuka) atau `ATTEMPTS_EXHAUSTED` (percobaan habis).\n  * `422`: Validasi input gagal (mis. format email salah, password < 8 karakter, summary < 30 karakter).\n  * `429`: `QUOTA_EXCEEDED` (kuota harian Free habis) atau batas laju terlampaui (mitra: `60` panggilan/menit per key dengan header `Retry-After: 60`; gateway Nginx: `1 req/s` untuk `/api/auth/` dan `10 req/s` untuk `/api/`).\n  * `503`: Database atau layanan AI eksternal sedang tidak tersedia.\n* **Perilaku saat AI provider gagal**: Semua kegagalan jaringan/timeout/format dari penyedia AI dibungkus menjadi `503`. **Kuota harian** (`POST /api/sessions`) dan **jumlah percobaan checkpoint** (`POST /api/sessions/{sid}/checkpoint`) **tidak terpotong** bila AI gagal.\n* **Saran timeout & ketahanan untuk mitra**:\n  * Endpoint `/api/public/v1/*` hanya membaca SQLite lokal tanpa panggilan AI; disarankan timeout klien **5–10 detik**. Topic tanpa Q&A mengembalikan `200` dengan `count: 0` (tangani sebagai data kosong biasa, bukan error).\n  * Untuk endpoint pengguna yang memanggil AI (`/api/sessions` dan `/checkpoint`), disarankan timeout minimal **35–60 detik** (timeout provider AI default `30s`, Nginx gateway `60s`).\n  * Integrasi referensi mitra (`GET /api/sessions/{sid}/references`) selalu mengembalikan `200` dengan status per sumber (`ok`, `empty`, `stale`, `unavailable`, `disabled`); bila mitra lambat/mati (timeout `4s`), layanan inti tetap berjalan dan memakai cache `stale` bila tersedia.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -11,7 +11,8 @@
         "tags": [
           "Autentikasi (generic)"
         ],
-        "summary": "Register",
+        "summary": "Daftar akun pengguna baru",
+        "description": "Mendaftarkan pengguna aplikasi dengan email unik dan password minimal 8 karakter.",
         "operationId": "register_api_auth_register_post",
         "requestBody": {
           "content": {
@@ -52,7 +53,8 @@
         "tags": [
           "Autentikasi (generic)"
         ],
-        "summary": "Login",
+        "summary": "Login dan dapatkan token JWT",
+        "description": "Memverifikasi kredensial dan mengembalikan access token JWT (Bearer).",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -93,7 +95,8 @@
         "tags": [
           "Autentikasi (generic)"
         ],
-        "summary": "Me",
+        "summary": "Profil pengguna yang sedang login",
+        "description": "Mengembalikan id, email, dan tier langganan (`free` / `pro`) pengguna aktif.",
         "operationId": "me_api_auth_me_get",
         "responses": {
           "200": {
@@ -119,7 +122,8 @@
         "tags": [
           "Kuota & Langganan (supporting)"
         ],
-        "summary": "My Subscription",
+        "summary": "Cek paket aktif dan sisa kuota harian",
+        "description": "Mengembalikan tier (`free`/`pro`), batas harian, jumlah sesi terpakai hari ini (WIB), dan sisa kuota.",
         "operationId": "my_subscription_api_subscription_get",
         "responses": {
           "200": {
@@ -145,7 +149,7 @@
         "tags": [
           "Kuota & Langganan (supporting)"
         ],
-        "summary": "Upgrade",
+        "summary": "Upgrade paket ke Pro (simulasi)",
         "description": "SIMULASI pembayaran: langsung mengaktifkan Pro. Matikan dengan SUBSCRIPTION_SIMULATION=false.",
         "operationId": "upgrade_api_subscription_upgrade_post",
         "responses": {
@@ -172,7 +176,7 @@
         "tags": [
           "Kuota & Langganan (supporting)"
         ],
-        "summary": "Downgrade",
+        "summary": "Downgrade paket ke Free (simulasi)",
         "description": "SIMULASI: kembali ke Free.",
         "operationId": "downgrade_api_subscription_downgrade_post",
         "responses": {
@@ -199,7 +203,8 @@
         "tags": [
           "Validasi Pemahaman (core)"
         ],
-        "summary": "List Sessions",
+        "summary": "Daftar riwayat sesi belajar pengguna",
+        "description": "Mengembalikan hingga 50 sesi terbaru milik pengguna yang sedang login.",
         "operationId": "list_sessions_api_sessions_get",
         "responses": {
           "200": {
@@ -227,7 +232,7 @@
         "tags": [
           "Validasi Pemahaman (core)"
         ],
-        "summary": "Create Session",
+        "summary": "Mulai sesi belajar baru (hasil akhir ditahan LOCKED)",
         "description": "Mulai sesi: penjelasan tampil terbuka, hasil akhir ditahan (LOCKED).",
         "operationId": "create_session_api_sessions_post",
         "requestBody": {
@@ -274,7 +279,8 @@
         "tags": [
           "Validasi Pemahaman (core)"
         ],
-        "summary": "Get Session",
+        "summary": "Lihat detail sesi belajar",
+        "description": "Mengembalikan detail sesi; `final_result` bernilai `null` selama status masih `LOCKED`.",
         "operationId": "get_session_api_sessions__sid__get",
         "security": [
           {
@@ -321,7 +327,7 @@
         "tags": [
           "Validasi Pemahaman (core)"
         ],
-        "summary": "Checkpoint",
+        "summary": "Kirim ringkasan pemahaman (logic checkpoint)",
         "description": "Logic checkpoint: tulis ulang intisari pemahaman. Lolos -> UNLOCKED; gagal -> kurangi percobaan.",
         "operationId": "checkpoint_api_sessions__sid__checkpoint_post",
         "security": [
@@ -379,7 +385,7 @@
         "tags": [
           "Validasi Pemahaman (core)"
         ],
-        "summary": "Export Session",
+        "summary": "Ekspor hasil akhir & catatan pemahaman (khusus Pro)",
         "description": "Ekspor hasil akhir + catatan pemahaman. Syarat: UNLOCKED dan paket Pro.",
         "operationId": "export_session_api_sessions__sid__export_get",
         "security": [
@@ -427,7 +433,8 @@
         "tags": [
           "Validasi Pemahaman (core)"
         ],
-        "summary": "Proof Of Learning",
+        "summary": "Riwayat proof-of-learning pengguna",
+        "description": "Mengembalikan hingga 100 bukti belajar terbaru dari sesi yang telah lolos checkpoint (`UNLOCKED`).",
         "operationId": "proof_of_learning_api_proof_of_learning_get",
         "responses": {
           "200": {
@@ -457,7 +464,7 @@
         "tags": [
           "Referensi mitra (ACL)"
         ],
-        "summary": "References",
+        "summary": "Ambil referensi siaran & materi mitra sesuai topic sesi",
         "description": "Sesi siaran + materi terkait topic sesi. Selalu 200; kegagalan mitra hanya tampil di `status`.",
         "operationId": "references_api_sessions__sid__references_get",
         "security": [
@@ -679,7 +686,7 @@
         "tags": [
           "Health"
         ],
-        "summary": "Health",
+        "summary": "Cek status microservice dan koneksi database",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
@@ -1316,5 +1323,31 @@
         "name": "X-API-Key"
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "Autentikasi (generic)",
+      "description": "Registrasi, login JWT, dan profil pengguna aplikasi."
+    },
+    {
+      "name": "Kuota & Langganan (supporting)",
+      "description": "Cek paket aktif, sisa kuota harian, serta simulasi upgrade dan downgrade langganan."
+    },
+    {
+      "name": "Validasi Pemahaman (core)",
+      "description": "Alur inti: buat sesi, baca penjelasan, kirim checkpoint, buka hasil akhir, ekspor (Pro), dan riwayat proof-of-learning."
+    },
+    {
+      "name": "Referensi mitra (ACL)",
+      "description": "Anti-Corruption Layer ke layanan Siaran Belajar & Materi Belajar berdasarkan topic sesi (tahan gangguan dengan cache & status)."
+    },
+    {
+      "name": "Public Q&A untuk mitra (OHS/PL)",
+      "description": "Endpoint `/api/public/v1/*` berversi untuk kelompok mitra. Wajib header `X-API-Key` (batas 60 panggilan/menit)."
+    },
+    {
+      "name": "Health",
+      "description": "Pengecekan kesehatan layanan dan koneksi database."
+    }
+  ]
 }
