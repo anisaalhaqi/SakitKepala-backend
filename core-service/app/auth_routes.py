@@ -44,8 +44,9 @@ class MeOut(BaseModel):
     tier: str
 
 
-@router.post("/register", status_code=201, response_model=RegisterOut)
+@router.post("/register", status_code=201, response_model=RegisterOut, summary="Daftar akun pengguna baru")
 def register(body: Credentials):
+    """Mendaftarkan pengguna aplikasi dengan email unik dan password minimal 8 karakter."""
     salt, pwd_hash = hash_password(body.password)
     try:
         with db.tx() as con:
@@ -58,8 +59,9 @@ def register(body: Credentials):
     return RegisterOut(id=user_id, email=body.email)
 
 
-@router.post("/login", response_model=TokenOut)
+@router.post("/login", response_model=TokenOut, summary="Login dan dapatkan token JWT")
 def login(body: Credentials):
+    """Memverifikasi kredensial dan mengembalikan access token JWT (Bearer)."""
     with db.tx() as con:
         user = con.execute("SELECT * FROM users WHERE email=?", (body.email,)).fetchone()
     if user is None:
@@ -70,6 +72,7 @@ def login(body: Credentials):
     return TokenOut(access_token=create_token(user["id"]), expires_in=get_settings().jwt_ttl_seconds)
 
 
-@router.get("/me", response_model=MeOut)
+@router.get("/me", response_model=MeOut, summary="Profil pengguna yang sedang login")
 def me(user=Depends(current_user)):
+    """Mengembalikan id, email, dan tier langganan (`free` / `pro`) pengguna aktif."""
     return MeOut(id=user["id"], email=user["email"], tier=user["tier"])

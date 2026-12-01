@@ -142,7 +142,7 @@ def _quota_exceeded(q: quota.QuotaStatus) -> HTTPException:
 # ------------------------------------------------------------------ endpoint
 
 
-@router.post("/sessions", status_code=201, response_model=SessionOut)
+@router.post("/sessions", status_code=201, response_model=SessionOut, summary="Mulai sesi belajar baru (hasil akhir ditahan LOCKED)")
 def create_session(body: SessionCreate, user=Depends(current_user)):
     """Mulai sesi: penjelasan tampil terbuka, hasil akhir ditahan (LOCKED)."""
     topic = norm_topic(body.topic)
@@ -186,8 +186,9 @@ def create_session(body: SessionCreate, user=Depends(current_user)):
     return _session_out(row, user, q_after)
 
 
-@router.get("/sessions", response_model=list[SessionSummary])
+@router.get("/sessions", response_model=list[SessionSummary], summary="Daftar riwayat sesi belajar pengguna")
 def list_sessions(user=Depends(current_user)):
+    """Mengembalikan hingga 50 sesi terbaru milik pengguna yang sedang login."""
     with db.tx() as con:
         rows = con.execute(
             "SELECT * FROM sessions WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT 50", (user["id"],)
@@ -204,12 +205,13 @@ def list_sessions(user=Depends(current_user)):
     ]
 
 
-@router.get("/sessions/{sid}", response_model=SessionOut)
+@router.get("/sessions/{sid}", response_model=SessionOut, summary="Lihat detail sesi belajar")
 def get_session(sid: str, user=Depends(current_user)):
+    """Mengembalikan detail sesi; `final_result` bernilai `null` selama status masih `LOCKED`."""
     return _session_out(load_own_session(sid, user), user)
 
 
-@router.post("/sessions/{sid}/checkpoint", response_model=CheckpointOut)
+@router.post("/sessions/{sid}/checkpoint", response_model=CheckpointOut, summary="Kirim ringkasan pemahaman (logic checkpoint)")
 def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
     """Logic checkpoint: tulis ulang intisari pemahaman. Lolos -> UNLOCKED; gagal -> kurangi percobaan."""
     s = get_settings()
@@ -264,7 +266,7 @@ def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
     )
 
 
-@router.get("/sessions/{sid}/export", response_model=ExportOut)
+@router.get("/sessions/{sid}/export", response_model=ExportOut, summary="Ekspor hasil akhir & catatan pemahaman (khusus Pro)")
 def export_session(sid: str, user=Depends(current_user)):
     """Ekspor hasil akhir + catatan pemahaman. Syarat: UNLOCKED dan paket Pro."""
     session = load_own_session(sid, user)
@@ -290,8 +292,9 @@ def export_session(sid: str, user=Depends(current_user)):
     )
 
 
-@router.get("/proof-of-learning", response_model=list[ProofOut])
+@router.get("/proof-of-learning", response_model=list[ProofOut], summary="Riwayat proof-of-learning pengguna")
 def proof_of_learning(user=Depends(current_user)):
+    """Mengembalikan hingga 100 bukti belajar terbaru dari sesi yang telah lolos checkpoint (`UNLOCKED`)."""
     with db.tx() as con:
         rows = con.execute(
             "SELECT * FROM proof_of_learning WHERE user_id=? ORDER BY id DESC LIMIT 100", (user["id"],)

@@ -174,7 +174,7 @@ class ReferencesOut(BaseModel):
     materials: PartnerBlock
 
 
-@router.get("/sessions/{sid}/references", response_model=ReferencesOut)
+@router.get("/sessions/{sid}/references", response_model=ReferencesOut, summary="Ambil referensi siaran & materi mitra sesuai topic sesi")
 def references(sid: str, user=Depends(current_user)):
     """Sesi siaran + materi terkait topic sesi. Selalu 200; kegagalan mitra hanya tampil di `status`."""
     session = load_own_session(sid, user)
