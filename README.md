@@ -198,6 +198,17 @@ docker stats --no-stream; free -h
 ```
 
 Di STB, gateway dipetakan ke `127.0.0.1:8085:80` (bukan 8080) dan Nginx aaPanel meneruskan `/api/` ke port tersebut.
+Pemetaan ini disimpan di `docker-compose.override.yml` yang **hanya ada di STB** (dibaca otomatis oleh Docker Compose dan
+tidak tersentuh `git reset`). Buat sekali saat deploy pertama:
+
+```bash
+cat > docker-compose.override.yml <<'YML'
+services:
+  gateway:
+    ports:
+      - "127.0.0.1:8085:80"
+YML
+```
 
 **Selalu sebutkan service `core-service gateway`** saat `docker compose up` di STB. Tunnel Cloudflare di STB sudah
 berjalan di luar Docker (diarahkan ke Nginx aaPanel `localhost:80`). Bila container `tunnel` ikut dinyalakan dengan token
