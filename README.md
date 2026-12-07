@@ -171,7 +171,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 | `SUBSCRIPTION_SIMULATION`              | `true` = tombol upgrade Pro berupa simulasi                            |
 | `AI_PROVIDER`                          | `mock` (dev/test) atau `http` (API kompatibel OpenAI chat completions) |
 | `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | Wajib bila `AI_PROVIDER=http`. `AI_API_URL` = URL lengkap sampai `/chat/completions` |
-| `PARTNERS_ENABLED` + `PARTNER_*`       | Integrasi ACL ke Siaran Belajar / Materi Belajar                       |
+| `PARTNERS_ENABLED` + `PARTNER_*`       | Integrasi ACL ke Siaran Belajar / Materi Belajar (LensAjar, lihat bagian 9) |
 
 ## 7. Menjalankan
 
@@ -261,7 +261,13 @@ serta ACL (variasi skema mitra, mitra mati, cache basi).
   Mode `mock` hanya mencocokkan kata kunci dan tidak boleh dipakai saat penilaian.
 - **Ekspor**: salin hasil tersedia bagi semua pengguna setelah UNLOCKED; **ekspor** (hasil akhir + catatan pemahaman) khusus Pro, mengikuti bagian model bisnis makalah.
 - **Pembayaran** tidak diimplementasikan; upgrade Pro adalah simulasi.
-- **ACL mitra** dimatikan secara default dan saat ini belum aktif di server live (`/references` menjawab `disabled`).
+- **Materi terkait dari LensAjar** (kelompok Dita, `https://imut.stei.site/api`): `GET /content/{topic_slug}` mengembalikan
+  ringkasan, poin penting, dan tautan bacaan satu topik. ACL menerjemahkannya menjadi item `materials`
+  (`title`, `summary`, `key_points`, `url`). Katalog LensAjar terbatas (mis. `fotosintesis`, `gravitasi`, `gizi-seimbang`,
+  `lingkaran`, `bangun-datar`); topik lain dijawab `404` dan tampil sebagai `empty`, bukan error.
+  Aktifkan dengan `PARTNERS_ENABLED=true`, `PARTNER_MATERI_BASE_URL=https://imut.stei.site/api`,
+  `PARTNER_MATERI_PATH=/content/{topic_slug}`, dan `PARTNER_MATERI_API_KEY` dari LensAjar.
+- **ACL mitra** dimatikan secara default (`/references` menjawab `disabled`).
   Bila mitra mati atau dimatikan, aplikasi menyembunyikan bagian referensi dan checkpoint tetap berjalan normal. Path endpoint mitra (`PARTNER_*_PATH`) harus disesuaikan dengan kontrak mereka di API Registry.
   Aturan STB melarang layanan integrasi (Tugas 3) berjalan di STB, sehingga `acl.py` dapat dipindahkan ke layanan integrasi di server lain.
 - Data uji saja; jangan simpan data pribadi asli pengguna di STB.

@@ -10,7 +10,9 @@ Path endpoint mitra di env harus disesuaikan dengan kontrak mereka (OpenAPI/Post
 """
 from __future__ import annotations
 
+import re
 import time
+import unicodedata
 from collections import OrderedDict
 from typing import Any, Callable
 from urllib.parse import quote
@@ -37,6 +39,8 @@ def _unwrap(payload: Any) -> list:
         for key in ("data", "items", "results", "sessions", "materials", "materi"):
             if isinstance(payload.get(key), list):
                 return payload[key]
+        if _first(payload, "title", "judul", "name"):  # satu objek (mis. LensAjar GET /content/{topik})
+            return [payload]
     return []
 
 
@@ -80,8 +84,27 @@ def translate_live_sessions(payload: Any) -> list[dict]:
     return out[:MAX_ITEMS]
 
 
+def _resource_url(item: dict) -> Any:
+    """URL langsung, atau URL sumber pertama (LensAjar: resources[{title,url}])."""
+    url = _first(item, "url", "link", "href")
+    if url:
+        return url
+    resources = item.get("resources")
+    if isinstance(resources, list):
+        for res in resources:
+            if isinstance(res, dict) and res.get("url"):
+                return res["url"]
+    return None
+
+
+def _points(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [p for p in (_s(x, 200) for x in value) if p][:5]
+
+
 def translate_materials(payload: Any) -> list[dict]:
-    """Referensi materi: title (wajib), url (hanya http/https), summary."""
+    """Referensi materi: title (wajib), url (hanya http/https), summary, key_points."""
     out = []
     for item in _unwrap(payload):
         if not isinstance(item, dict):
@@ -89,18 +112,25 @@ def translate_materials(payload: Any) -> list[dict]:
         title = _s(_first(item, "title", "judul", "name"))
         if not title:
             continue
-        url = _s(_first(item, "url", "link", "href"), 500)
+        url = _s(_resource_url(item), 500)
         out.append(
             {
                 "title": title,
                 "url": url if url.startswith(("http://", "https://")) else "",
                 "summary": _s(_first(item, "summary", "ringkasan", "description", "deskripsi"), 500),
+                "key_points": _points(_first(item, "keyPoints", "key_points", "poin_penting")),
             }
         )
     return out[:MAX_ITEMS]
 
 
 # --------------------------------------------------------------- klien mitra
+
+
+def topic_slug(topic: str) -> str:
+    """'Gaya Gravitasi' -> 'gaya-gravitasi' (untuk mitra yang memakai id topik di path)."""
+    text = unicodedata.normalize("NFKD", topic).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
 class PartnerClient:
@@ -118,15 +148,21 @@ class PartnerClient:
         if hit and now - hit[0] < s.partner_cache_ttl:
             return {"status": "ok" if hit[1] else "empty", "items": hit[1]}
 
-        url = self.base_url.rstrip("/") + self.path.replace("{topic}", quote(topic, safe=""))
+        path = self.path.replace("{topic_slug}", quote(topic_slug(topic), safe="")).replace(
+            "{topic}", quote(topic, safe="")
+        )
+        url = self.base_url.rstrip("/") + path
         headers = {"Accept": "application/json", "User-Agent": "SakitKepalaBelajar/1.0"}
         if self.api_key:
             headers["X-API-Key"] = self.api_key
         try:
             with httpx.Client(timeout=s.partner_timeout, transport=_TRANSPORT) as client:
                 resp = client.get(url, headers=headers)
-            resp.raise_for_status()
-            items = self.translate(resp.json())
+            if resp.status_code == 404:  # topik tidak ada di mitra: kosong, bukan mitra mati
+                items = []
+            else:
+                resp.raise_for_status()
+                items = self.translate(resp.json())
         except (httpx.HTTPError, ValueError):
             if hit:  # mitra mati: pakai data lama daripada kosong
                 return {"status": "stale", "items": hit[1]}

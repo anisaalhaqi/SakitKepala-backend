@@ -61,12 +61,19 @@ function References({ refs }) {
         )}
       />
       <PartnerBlock
-        title="Materi terkait · Sistem Materi Belajar"
+        title="Materi terkait · LensAjar"
         block={materials}
         render={(item) => (
           <>
             <Text style={styles.partnerTitle}>{item.title}</Text>
             {item.summary ? <Body muted>{item.summary}</Body> : null}
+            {Array.isArray(item.key_points)
+              ? item.key_points.map((point, j) => (
+                  <Body key={`${item.title}-kp-${j}`} muted>
+                    • {point}
+                  </Body>
+                ))
+              : null}
             {item.url ? (
               <Pressable onPress={() => Linking.openURL(item.url).catch(() => {})} accessibilityRole="link">
                 <Text style={styles.link}>Buka materi</Text>

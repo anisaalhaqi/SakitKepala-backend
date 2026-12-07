@@ -65,7 +65,7 @@ def test_translators_tolerate_partner_schema_variants():
     )
     assert live == [{"title": "Live Rekursi", "description": "Bahas rekursi", "tags": ["cs", "algoritma"]}]
     mats = acl.translate_materials([{"title": "Modul 1", "link": "javascript:alert(1)", "ringkasan": "ringkas"}])
-    assert mats == [{"title": "Modul 1", "url": "", "summary": "ringkas"}]  # url non-http dibuang
+    assert mats == [{"title": "Modul 1", "url": "", "summary": "ringkas", "key_points": []}]  # url non-http dibuang
     assert acl.translate_materials("sampah") == [] and acl.translate_live_sessions(None) == []
 
 
@@ -136,3 +136,60 @@ def test_partner_error_serves_stale_cache(client, env):
     state["up"] = False
     stale = client.get(f"/api/sessions/{sid}/references", headers=h).json()["live_sessions"]
     assert stale["status"] == "stale" and stale["items"][0]["title"] == "Live Rekursi"
+
+
+LENSAJAR_FOTOSINTESIS = {
+    "id": "fotosintesis",
+    "title": "Fotosintesis",
+    "subject": "Biologi",
+    "summary": "Daun menangkap cahaya matahari dengan klorofil.",
+    "keyPoints": ["Klorofil = zat hijau daun penangkap cahaya.", "Hasil: glukosa dan oksigen."],
+    "quiz": [{"q": "Zat hijau daun disebut", "options": ["Klorofil", "Glukosa"], "answer": 0}],
+    "resources": [{"title": "Wikipedia: Fotosintesis", "url": "https://id.wikipedia.org/w/index.php?search=Fotosintesis"}],
+}
+
+
+def test_translate_lensajar_single_content_object():
+    assert acl.translate_materials(LENSAJAR_FOTOSINTESIS) == [
+        {
+            "title": "Fotosintesis",
+            "url": "https://id.wikipedia.org/w/index.php?search=Fotosintesis",
+            "summary": "Daun menangkap cahaya matahari dengan klorofil.",
+            "key_points": ["Klorofil = zat hijau daun penangkap cahaya.", "Hasil: glukosa dan oksigen."],
+        }
+    ]
+    assert acl.translate_materials({"error": "Konten belum tersedia"}) == []
+
+
+def test_topic_slug():
+    assert acl.topic_slug("Gaya Gravitasi") == "gaya-gravitasi"
+    assert acl.topic_slug("  Pecahan & Desimal ") == "pecahan-desimal"
+    assert acl.topic_slug("Fotosíntesis!") == "fotosintesis"
+
+
+def test_references_lensajar_content_by_topic_slug(client, env):
+    h = signup(client, "lens@x.id")
+    sid = new_session(client, h, topic="Fotosintesis", question="Bagaimana daun membuat makanan?").json()["session_id"]
+    other = new_session(client, h, topic="Rekursi Lanjut", question="Apa itu rekursi ekor?").json()["session_id"]
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, request.headers.get("X-API-Key")))
+        if request.url.path == "/api/content/fotosintesis":
+            return httpx.Response(200, json=LENSAJAR_FOTOSINTESIS)
+        return httpx.Response(404, json={"error": "Konten belum tersedia"})
+
+    _enable_partners(env, handler)
+    env.setenv("PARTNER_MATERI_PATH", "/content/{topic_slug}")
+    env.setenv("PARTNER_MATERI_API_KEY", "lensajar-demo-key")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    acl.reset_clients()
+
+    mats = client.get(f"/api/sessions/{sid}/references", headers=h).json()["materials"]
+    assert mats["status"] == "ok" and mats["items"][0]["title"] == "Fotosintesis"
+    # topik yang tidak dikenal mitra = kosong (bukan "unavailable")
+    assert client.get(f"/api/sessions/{other}/references", headers=h).json()["materials"] == {"status": "empty", "items": []}
+    assert ("/api/content/fotosintesis", "lensajar-demo-key") in seen
+    assert ("/api/content/rekursi-lanjut", "lensajar-demo-key") in seen
