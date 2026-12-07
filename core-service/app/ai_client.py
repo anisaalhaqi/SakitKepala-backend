@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -48,20 +49,33 @@ _JUDGE_SYSTEM = (
 )
 
 
+# Status sementara dari penyedia (sedang penuh / batas laju). Dicoba ulang singkat sebelum menyerah.
+# Timeout tidak dicoba ulang: dua kali AI_TIMEOUT bisa melewati batas tunggu gateway.
+_RETRY_STATUS = {429, 500, 502, 503, 504}
+_RETRY_DELAYS = (1.0, 2.0)
+
+
 def _chat(messages: list[dict]) -> str:
     s = get_settings()
     try:
-        resp = httpx.post(
-            s.ai_api_url,
-            headers={"Authorization": f"Bearer {s.ai_api_key}"},
-            json={"model": s.ai_model, "messages": messages, "temperature": 0.3},
-            timeout=s.ai_timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
+        for attempt in range(len(_RETRY_DELAYS) + 1):
+            resp = httpx.post(
+                s.ai_api_url,
+                headers={"Authorization": f"Bearer {s.ai_api_key}"},
+                json={"model": s.ai_model, "messages": messages, "temperature": 0.3},
+                timeout=s.ai_timeout,
+            )
+            if resp.status_code in _RETRY_STATUS and attempt < len(_RETRY_DELAYS):
+                log.info("Penyedia AI membalas %s, coba ulang ke-%d", resp.status_code, attempt + 1)
+                time.sleep(_RETRY_DELAYS[attempt])
+                continue
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["message"]["content"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-        log.warning("Permintaan ke penyedia AI gagal: %s", type(exc).__name__)  # jangan log header/kunci
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else ""
+        log.warning("Permintaan ke penyedia AI gagal: %s %s", type(exc).__name__, status)  # jangan log header/kunci
         raise AiError("penyedia AI gagal") from exc
+    raise AiError("penyedia AI gagal")  # tidak tercapai; menjaga tipe kembalian
 
 
 def _extract_json(text: str) -> dict:

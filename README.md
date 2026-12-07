@@ -170,7 +170,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 | `FREE_DAILY_QUOTA` / `MAX_ATTEMPTS`    | 5 / 3                                                                  |
 | `SUBSCRIPTION_SIMULATION`              | `true` = tombol upgrade Pro berupa simulasi                            |
 | `AI_PROVIDER`                          | `mock` (dev/test) atau `http` (API kompatibel OpenAI chat completions) |
-| `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | Wajib bila `AI_PROVIDER=http`                                          |
+| `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | Wajib bila `AI_PROVIDER=http`. `AI_API_URL` = URL lengkap sampai `/chat/completions` |
 | `PARTNERS_ENABLED` + `PARTNER_*`       | Integrasi ACL ke Siaran Belajar / Materi Belajar                       |
 
 ## 7. Menjalankan
@@ -181,7 +181,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 cd core-service
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest -q                                   # 32 test
+pytest -q                                   # 35 test
 JWT_SECRET=$(openssl rand -hex 32) DB_PATH=./dev.db uvicorn app.main:app --port 8000
 # buka http://localhost:8000/api/docs
 ```
@@ -191,14 +191,28 @@ JWT_SECRET=$(openssl rand -hex 32) DB_PATH=./dev.db uvicorn app.main:app --port 
 ```bash
 git clone https://github.com/anisaalhaqi/SakitKepala-backend.git && cd SakitKepala-backend
 cp .env.example .env && nano .env && chmod 600 .env
-docker compose up -d --build
+docker compose up -d --build core-service gateway
 docker compose ps                           # core-service (healthy), gateway PORTS 127.0.0.1:8085->80/tcp
 curl http://localhost:8085/api/health       # dari dalam STB
-docker compose logs tunnel | tail -5        # cari "Registered tunnel connection"
 docker stats --no-stream; free -h
 ```
 
 Di STB, gateway dipetakan ke `127.0.0.1:8085:80` (bukan 8080) dan Nginx aaPanel meneruskan `/api/` ke port tersebut.
+
+**Selalu sebutkan service `core-service gateway`** saat `docker compose up` di STB. Tunnel Cloudflare di STB sudah
+berjalan di luar Docker (diarahkan ke Nginx aaPanel `localhost:80`). Bila container `tunnel` ikut dinyalakan dengan token
+yang sama, Cloudflare membagi request ke dua konektor dan konektor container (yang tidak mengenal `localhost:80`) membalas
+**502**. Bila terlanjur menyala: `docker compose stop tunnel && docker compose rm -f tunnel`.
+
+Memperbarui kode di STB (berkas `.env` tidak tersentuh karena tidak dilacak Git):
+
+```bash
+git status                                  # pastikan tidak ada perubahan lokal yang perlu disimpan
+git fetch origin && git reset --hard origin/main
+docker compose up -d --build core-service gateway
+```
+
+Mengubah isi `.env` cukup diikuti `docker compose up -d core-service` (container dibuat ulang dengan nilai baru).
 
 Tes lokal di laptop (bukan STB): `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build core-service gateway`,
 lalu buka `http://localhost:8080/api/docs`. Aplikasi mobile dapat diarahkan ke backend lokal ini lewat `http://10.0.2.2:8080/api` (emulator Android)
