@@ -1,10 +1,25 @@
 // Dipakai untuk dua rute: "Masuk" dan "Daftar".
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { StyleSheet, Text } from 'react-native';
 import * as Api from '../ApiService';
 import { useAuth } from '../AuthContext';
 import { validateCredentials, LIMITS } from '../validation';
-import { Banner, Body, Button, Card, Field, Screen, Title, colors } from '../ui';
+import {
+  Banner,
+  Body,
+  Button,
+  Card,
+  FadeIn,
+  Label,
+  PressableScale,
+  Screen,
+  TextField,
+  Wordmark,
+  colors,
+  fonts,
+  sizes,
+  space,
+} from '../ui';
 
 export default function LoginScreen({ navigation, route }) {
   const isRegister = route.name === 'Daftar';
@@ -14,9 +29,11 @@ export default function LoginScreen({ navigation, route }) {
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState(null);
   const [loading, setLoading] = useState(false);
+  const passwordRef = useRef(null);
   const info = !isRegister ? route.params?.message : null;
 
   const submit = async () => {
+    if (loading) return;
     const found = validateCredentials({ email, password });
     setErrors(found);
     setServerError(null);
@@ -41,60 +58,88 @@ export default function LoginScreen({ navigation, route }) {
   };
 
   return (
-    <Screen>
-      <View style={styles.hero}>
-        <Title>Uji Paham Belajar</Title>
+    <Screen glow center edges={['top', 'bottom']}>
+      <FadeIn style={styles.hero}>
+        <Wordmark size="lg" />
+        <Label style={styles.tagline}>Belajar sampai benar-benar paham</Label>
         <Body muted>
           {isRegister
             ? 'Buat akun untuk mulai belajar. Paket Free memberi 5 sesi per hari.'
             : 'Baca penjelasan, tulis ulang intisarinya, lalu buka hasil akhirnya.'}
         </Body>
-      </View>
+      </FadeIn>
 
       {notice && !isRegister ? <Banner tone="warning">{notice}</Banner> : null}
       {info ? <Banner tone="success">{info}</Banner> : null}
       {serverError ? <Banner>{serverError}</Banner> : null}
 
-      <Card>
-        <Field
-          label="Email"
-          value={email}
-          onChangeText={setEmail}
-          error={errors.email}
-          autoCapitalize="none"
-          autoComplete="email"
-          keyboardType="email-address"
-          placeholder="nama@contoh.com"
-          textContentType="emailAddress"
-        />
-        <Field
-          label="Kata sandi"
-          value={password}
-          onChangeText={setPassword}
-          error={errors.password}
-          secureTextEntry
-          autoComplete={isRegister ? 'new-password' : 'current-password'}
-          placeholder={`${LIMITS.password.min}–${LIMITS.password.max} karakter`}
-          onSubmitEditing={submit}
-        />
-        <Button title={isRegister ? 'Daftar' : 'Masuk'} onPress={submit} loading={loading} />
-      </Card>
+      <FadeIn index={1}>
+        <Card>
+          <Text style={styles.formTitle} accessibilityRole="header">
+            {isRegister ? 'Daftar' : 'Masuk'}
+          </Text>
+          <TextField
+            label="Email"
+            value={email}
+            onChangeText={setEmail}
+            error={errors.email}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="email"
+            keyboardType="email-address"
+            placeholder="nama@contoh.com"
+            textContentType="emailAddress"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+          />
+          <TextField
+            inputRef={passwordRef}
+            label="Kata sandi"
+            value={password}
+            onChangeText={setPassword}
+            error={errors.password}
+            secureTextEntry
+            autoCapitalize="none"
+            autoComplete={isRegister ? 'new-password' : 'current-password'}
+            textContentType={isRegister ? 'newPassword' : 'password'}
+            placeholder={`${LIMITS.password.min}–${LIMITS.password.max} karakter`}
+            returnKeyType="go"
+            onSubmitEditing={submit}
+          />
+          <Button title={isRegister ? 'Daftar' : 'Masuk'} onPress={submit} loading={loading} />
+        </Card>
+      </FadeIn>
 
-      <Pressable
-        onPress={() => navigation.navigate(isRegister ? 'Masuk' : 'Daftar')}
-        accessibilityRole="link"
-        style={styles.switch}
-      >
-        <Text style={styles.switchText}>
-          {isRegister ? 'Sudah punya akun? Masuk' : 'Belum punya akun? Daftar'}
-        </Text>
-      </Pressable>
+      <FadeIn index={2}>
+        <PressableScale
+          onPress={() => navigation.navigate(isRegister ? 'Masuk' : 'Daftar')}
+          accessibilityRole="link"
+          style={styles.switch}
+          pressedStyle={styles.switchPressed}
+        >
+          <Text style={styles.switchMuted}>
+            {isRegister ? 'Sudah punya akun? ' : 'Belum punya akun? '}
+            <Text style={styles.switchLink}>{isRegister ? 'Masuk' : 'Daftar'}</Text>
+          </Text>
+        </PressableScale>
+      </FadeIn>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: { gap: 6, paddingTop: 8 },
-  switch: { alignSelf: 'center', padding: 8 },
-  switchText: { color: colors.primary, fontSize: 15, fontWeight: '600' },
+  hero: { gap: space.sm, paddingBottom: space.xs },
+  tagline: { color: colors.accent },
+  formTitle: { fontFamily: fonts.medium, fontSize: 20, lineHeight: 26, color: colors.text },
+  switch: {
+    alignSelf: 'center',
+    minHeight: sizes.touch,
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+    borderRadius: 9999,
+  },
+  switchPressed: { backgroundColor: colors.surfaceNested },
+  switchMuted: { fontFamily: fonts.regular, fontSize: 15, color: colors.textSecondary },
+  switchLink: { fontFamily: fonts.semibold, color: colors.text, textDecorationLine: 'underline' },
 });

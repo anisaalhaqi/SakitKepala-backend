@@ -1,38 +1,107 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Api from '../ApiService';
+import { useAuth } from '../AuthContext';
 import { validateSessionForm, LIMITS } from '../validation';
-import { Banner, Body, Button, Card, Field, Screen, Title, tierLabel } from '../ui';
+import {
+  Badge,
+  Banner,
+  Body,
+  Button,
+  Card,
+  Display,
+  FadeIn,
+  Label,
+  Meter,
+  Metric,
+  Mono,
+  Screen,
+  SectionHeader,
+  Skeleton,
+  TextField,
+  Wordmark,
+  space,
+  tierLabel,
+  tones,
+} from '../ui';
 
-function quotaText(q) {
-  if (!q) return null;
-  if (q.limit == null) return `Paket ${tierLabel(q.tier)}: sesi tanpa batas harian.`;
-  return `Paket ${tierLabel(q.tier)}: sisa ${q.remaining} dari ${q.limit} sesi hari ini.`;
+function greetingName(email) {
+  if (!email) return null;
+  const name = email.split('@')[0];
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : null;
+}
+
+function QuotaCard({ quota, failed, onRetry, exhausted }) {
+  if (!quota) {
+    return (
+      <Card compact>
+        {failed ? (
+          <View style={styles.quotaFailed}>
+            <Body small style={styles.flex}>
+              Info kuota belum bisa dimuat. Kamu tetap bisa membuat sesi.
+            </Body>
+            <Button title="Coba lagi" size="sm" variant="ghost" icon="rotate-cw" onPress={onRetry} />
+          </View>
+        ) : (
+          <View style={styles.quotaSkeleton} accessibilityLabel="Memuat kuota">
+            <Skeleton width="40%" height={12} />
+            <Skeleton width={72} height={36} />
+            <Skeleton height={4} />
+          </View>
+        )}
+      </Card>
+    );
+  }
+
+  const unlimited = quota.limit == null;
+  const tone = exhausted ? 'danger' : !unlimited && quota.remaining === 1 ? 'warning' : undefined;
+  return (
+    <Card compact tone={exhausted ? tones.danger : undefined}>
+      <View style={styles.quotaHead}>
+        <Metric
+          label="Sisa sesi hari ini"
+          value={unlimited ? '∞' : String(quota.remaining)}
+          caption={unlimited ? 'tanpa batas harian' : `dari ${quota.limit} sesi`}
+          tone={tone}
+          style={styles.flex}
+        />
+        <Badge label={tierLabel(quota.tier).toUpperCase()} tone={quota.tier === 'pro' ? 'success' : 'neutral'} icon={quota.tier === 'pro' ? 'zap' : undefined} />
+      </View>
+      {!unlimited ? <Meter value={quota.limit - quota.remaining} max={quota.limit} tone={tone || 'neutral'} /> : null}
+    </Card>
+  );
 }
 
 export default function BelajarScreen({ navigation }) {
+  const { user } = useAuth();
   const [topic, setTopic] = useState('');
   const [question, setQuestion] = useState('');
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [quota, setQuota] = useState(null);
+  const [quotaFailed, setQuotaFailed] = useState(false);
+  const questionRef = useRef(null);
 
-  useFocusEffect(
-    useCallback(() => {
-      let alive = true;
-      Api.getSubscription()
-        .then((q) => alive && setQuota(q))
-        .catch(() => {}); // info kuota bersifat tambahan; form tetap bisa dipakai
-      return () => {
-        alive = false;
-      };
-    }, []),
-  );
+  const loadQuota = useCallback(() => {
+    let alive = true;
+    setQuotaFailed(false);
+    Api.getSubscription()
+      .then((q) => alive && setQuota(q))
+      .catch(() => alive && setQuotaFailed(true)); // info kuota bersifat tambahan; form tetap bisa dipakai
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useFocusEffect(loadQuota);
 
   const quotaEmpty = quota && quota.limit != null && quota.remaining === 0;
+  const quotaError = error?.code === 'QUOTA_EXCEEDED';
 
   const submit = async () => {
+    if (loading) return;
     const found = validateSessionForm({ topic, question });
     setErrors(found);
     setError(null);
@@ -56,51 +125,89 @@ export default function BelajarScreen({ navigation }) {
     }
   };
 
+  const name = greetingName(user?.email);
+
   return (
-    <Screen>
-      <Title>Mau paham apa hari ini?</Title>
-      <Body muted>
-        Penjelasan langsung tampil. Hasil akhir dibuka setelah kamu menulis ulang intisarinya.
-      </Body>
+    <Screen glow>
+      <FadeIn style={styles.hero}>
+        <View style={styles.topRow}>
+          <Wordmark size="sm" />
+          {name ? <Mono numberOfLines={1} style={styles.hello}>Halo, {name}</Mono> : null}
+        </View>
+        <Display>Mau paham apa hari ini?</Display>
+        <Body muted>Penjelasan langsung tampil. Hasil akhir dibuka setelah kamu menulis ulang intisarinya.</Body>
+      </FadeIn>
 
-      {quotaEmpty || error?.code === 'QUOTA_EXCEEDED' ? (
-        <Banner tone="warning">
-          {error?.code === 'QUOTA_EXCEEDED'
-            ? error.message
-            : 'Kuota harian paket Free (5 sesi) habis. Coba lagi besok.'}
+      <FadeIn index={1}>
+        <QuotaCard quota={quota} failed={quotaFailed} onRetry={loadQuota} exhausted={quotaEmpty || quotaError} />
+      </FadeIn>
+
+      {quotaEmpty || quotaError ? (
+        <Banner tone="warning" title="Kuota harian habis" icon="moon">
+          {quotaError ? error.message : 'Kuota harian paket Free (5 sesi) habis. Coba lagi besok.'}
+          {'\n'}Paket Free dibatasi 5 sesi per hari, Pro tanpa batas. Sesi lamamu tetap bisa dibuka di Riwayat.
         </Banner>
-      ) : quota ? (
-        <Banner tone="info">{quotaText(quota)}</Banner>
       ) : null}
 
-      {error && error.code !== 'QUOTA_EXCEEDED' ? (
-        <Banner onRetry={error.code === 'TIMEOUT' || error.code === 'NETWORK' ? submit : undefined}>
-          {error.message}
-        </Banner>
+      {error && !quotaError ? (
+        <Banner onRetry={error.code === 'TIMEOUT' || error.code === 'NETWORK' ? submit : undefined}>{error.message}</Banner>
       ) : null}
 
-      <Card>
-        <Field
-          label="Topik"
-          value={topic}
-          onChangeText={setTopic}
-          error={errors.topic}
-          max={LIMITS.topic.max}
-          placeholder="mis. rekursi"
-          autoCapitalize="none"
-        />
-        <Field
-          label="Pertanyaan"
-          value={question}
-          onChangeText={setQuestion}
-          error={errors.question}
-          max={LIMITS.question.max}
-          multiline
-          placeholder="mis. Tolong buatkan fungsi faktorial rekursif"
-        />
-        <Button title="Buat sesi belajar" onPress={submit} loading={loading} disabled={quotaEmpty} />
-        {loading ? <Body muted>AI sedang menyusun penjelasan. Ini bisa memakan waktu hingga 30 detik.</Body> : null}
-      </Card>
+      <FadeIn index={2}>
+        <Card>
+          <SectionHeader title="Sesi baru" icon="plus-square" />
+          <TextField
+            label="Topik"
+            value={topic}
+            onChangeText={setTopic}
+            error={errors.topic}
+            max={LIMITS.topic.max}
+            helper={`${LIMITS.topic.min}–${LIMITS.topic.max} karakter`}
+            placeholder="mis. rekursi"
+            autoCapitalize="none"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => questionRef.current?.focus()}
+            editable={!loading}
+          />
+          <TextField
+            inputRef={questionRef}
+            label="Pertanyaan"
+            value={question}
+            onChangeText={setQuestion}
+            error={errors.question}
+            max={LIMITS.question.max}
+            helper={`${LIMITS.question.min}–${LIMITS.question.max} karakter`}
+            multiline
+            placeholder="mis. Tolong buatkan fungsi faktorial rekursif"
+            editable={!loading}
+          />
+          <Button
+            title="Buat sesi belajar"
+            icon="arrow-right"
+            onPress={submit}
+            loading={loading}
+            disabled={quotaEmpty}
+          />
+          {loading ? (
+            <View style={styles.pending} accessibilityLiveRegion="polite">
+              <Label>Menyusun penjelasan</Label>
+              <Body small>AI sedang menyusun penjelasan. Ini bisa memakan waktu hingga 30 detik.</Body>
+            </View>
+          ) : null}
+        </Card>
+      </FadeIn>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  hero: { gap: space.sm, paddingTop: space.xs, paddingBottom: space.xs },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, marginBottom: space.sm },
+  hello: { flexShrink: 1 },
+  quotaHead: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
+  quotaSkeleton: { gap: space.xs },
+  quotaFailed: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  pending: { gap: space.xxs },
+});

@@ -1,8 +1,95 @@
 import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import Feather from '@expo/vector-icons/Feather';
 import * as Api from '../ApiService';
-import { Banner, Body, Card, EmptyState, Label, Loading, Pill, Screen, colors, formatDate } from '../ui';
+import {
+  AttemptDots,
+  Banner,
+  Body,
+  Button,
+  EmptyState,
+  FadeIn,
+  Label,
+  ListItem,
+  Mono,
+  PressableScale,
+  Screen,
+  SectionHeader,
+  SkeletonCard,
+  StatusPill,
+  Title,
+  colors,
+  contentWidth,
+  fonts,
+  radius,
+  space,
+  tones,
+  formatDate,
+} from '../ui';
+
+const EMPTY = { __empty: true };
+
+function Header({ error, onRetry }) {
+  return (
+    <View style={styles.header}>
+      <Title>Riwayat</Title>
+      <Body muted small>
+        Sesi yang pernah kamu buat dan bukti setiap checkpoint yang kamu lolosi.
+      </Body>
+      {error ? <Banner onRetry={onRetry}>{error.message}</Banner> : null}
+    </View>
+  );
+}
+
+function SessionRow({ item, index, onOpen }) {
+  const locked = item.status !== 'UNLOCKED';
+  return (
+    <FadeIn index={index}>
+      <ListItem
+        title={item.topic}
+        subtitle={formatDate(item.created_at)}
+        accessibilityLabel={`Buka sesi ${item.topic}`}
+        onPress={() => onOpen(item.session_id)}
+        meta={
+          <View style={styles.rowMeta}>
+            <StatusPill status={item.status} final={locked && item.attempts_left === 0} />
+            {locked && item.attempts_left != null ? <AttemptDots left={item.attempts_left} /> : null}
+          </View>
+        }
+      />
+    </FadeIn>
+  );
+}
+
+// "Sertifikat kecil": menonjolkan bahwa ini bukti lolos logic checkpoint.
+function ProofCard({ item, index, onOpen }) {
+  return (
+    <FadeIn index={index}>
+      <PressableScale
+        onPress={() => onOpen(item.session_id)}
+        accessibilityRole="button"
+        accessibilityLabel={`Bukti belajar ${item.topic}, lolos pada percobaan ke-${item.attempt_no}`}
+        style={styles.proof}
+        pressedStyle={styles.proofPressed}
+      >
+        <View style={styles.seal}>
+          <Feather name="award" size={20} color={colors.success} />
+        </View>
+        <View style={styles.proofMain}>
+          <Label style={styles.proofLabel}>Lolos checkpoint</Label>
+          <Text style={styles.proofTitle} numberOfLines={2}>
+            {item.topic}
+          </Text>
+          <View style={styles.perforation} />
+          <Mono>
+            Lolos pada percobaan ke-{item.attempt_no} · {formatDate(item.passed_at)}
+          </Mono>
+        </View>
+      </PressableScale>
+    </FadeIn>
+  );
+}
 
 export default function RiwayatScreen({ navigation }) {
   const [sessions, setSessions] = useState(null);
@@ -33,83 +120,138 @@ export default function RiwayatScreen({ navigation }) {
     setRefreshing(false);
   };
 
-  const open = (sessionId) => navigation.navigate('DetailSesi', { sessionId });
+  const open = useCallback((sessionId) => navigation.navigate('DetailSesi', { sessionId }), [navigation]);
 
-  if (!sessions && !error) return <Loading label="Memuat riwayat…" />;
+  // Loading pertama: skeleton.
+  if (!sessions && !error) {
+    return (
+      <Screen>
+        <Header />
+        <View style={styles.skeletons} accessibilityLabel="Memuat riwayat">
+          <SkeletonCard lines={1} />
+          <SkeletonCard lines={1} />
+          <SkeletonCard lines={1} />
+        </View>
+      </Screen>
+    );
+  }
+
+  // Gagal sebelum ada data sama sekali.
+  if (!sessions) {
+    return (
+      <Screen>
+        <Header />
+        <EmptyState
+          icon="wifi-off"
+          tone="danger"
+          title="Riwayat gagal dimuat"
+          action={<Button title="Coba lagi" icon="rotate-cw" variant="secondary" onPress={load} />}
+        >
+          {error.message}
+        </EmptyState>
+      </Screen>
+    );
+  }
+
+  const sections = [
+    { key: 'sessions', title: 'Sesi belajar', icon: 'layers', count: sessions.length, data: sessions.length ? sessions : [EMPTY] },
+    { key: 'proofs', title: 'Bukti belajar', icon: 'award', count: proofs?.length ?? 0, data: proofs?.length ? proofs : [EMPTY] },
+  ];
+
+  const renderItem = ({ item, index, section }) => {
+    if (item.__empty) {
+      return section.key === 'sessions' ? (
+        <View style={styles.emptyBox}>
+          <EmptyState icon="book-open" title="Belum ada sesi">
+            Buat sesi pertamamu di tab Belajar.
+          </EmptyState>
+        </View>
+      ) : (
+        <View style={styles.emptyBox}>
+          <EmptyState icon="award" title="Belum ada bukti belajar">
+            Bukti tercatat setiap kali kamu lolos logic checkpoint.
+          </EmptyState>
+        </View>
+      );
+    }
+    return section.key === 'sessions' ? (
+      <SessionRow item={item} index={index} onOpen={open} />
+    ) : (
+      <ProofCard item={item} index={index} onOpen={open} />
+    );
+  };
 
   return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
-      {error ? <Banner onRetry={load}>{error.message}</Banner> : null}
-
-      {sessions ? (
-        <Card>
-          <Label>Sesi belajar</Label>
-          {sessions.length === 0 ? (
-            <EmptyState title="Belum ada sesi">Buat sesi pertamamu di tab Belajar.</EmptyState>
-          ) : (
-            sessions.map((s) => (
-              <Pressable
-                key={s.session_id}
-                onPress={() => open(s.session_id)}
-                accessibilityRole="button"
-                accessibilityLabel={`Buka sesi ${s.topic}`}
-                style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-              >
-                <View style={styles.rowMain}>
-                  <Text style={styles.rowTitle}>{s.topic}</Text>
-                  <Body muted style={styles.small}>
-                    {formatDate(s.created_at)}
-                    {s.status === 'LOCKED' ? ` · sisa ${s.attempts_left}/3 percobaan` : ''}
-                  </Body>
-                </View>
-                <Pill status={s.status} />
-              </Pressable>
-            ))
-          )}
-        </Card>
-      ) : null}
-
-      {proofs ? (
-        <Card>
-          <Label>Bukti belajar</Label>
-          {proofs.length === 0 ? (
-            <EmptyState title="Belum ada bukti belajar">
-              Bukti tercatat setiap kali kamu lolos logic checkpoint.
-            </EmptyState>
-          ) : (
-            proofs.map((p) => (
-              <Pressable
-                key={p.session_id}
-                onPress={() => open(p.session_id)}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-              >
-                <View style={styles.rowMain}>
-                  <Text style={styles.rowTitle}>{p.topic}</Text>
-                  <Body muted style={styles.small}>
-                    Lolos pada percobaan ke-{p.attempt_no} · {formatDate(p.passed_at)}
-                  </Body>
-                </View>
-              </Pressable>
-            ))
-          )}
-        </Card>
-      ) : null}
+    <Screen scroll={false}>
+      <SectionList
+        sections={sections}
+        keyExtractor={(item, index) => (item.__empty ? `empty-${index}` : item.session_id)}
+        renderItem={renderItem}
+        renderSectionHeader={({ section }) => (
+          <SectionHeader title={section.title} icon={section.icon} count={section.count} style={styles.sectionHeader} />
+        )}
+        ListHeaderComponent={<Header error={error} onRetry={load} />}
+        ItemSeparatorComponent={Gap}
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={styles.list}
+        initialNumToRender={10}
+        windowSize={7}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refresh}
+            tintColor={colors.accent}
+            colors={[colors.onPrimary]}
+            progressBackgroundColor={colors.accent}
+          />
+        }
+      />
     </Screen>
   );
 }
 
+const Gap = () => <View style={styles.gap} />;
+
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
+  header: { gap: space.xs, paddingBottom: space.xs },
+  skeletons: { gap: space.xs, marginTop: space.md },
+  list: { ...contentWidth, paddingHorizontal: space.screenX, paddingTop: space.md, paddingBottom: space.xxl },
+  sectionHeader: { marginTop: space.lg, marginBottom: space.sm },
+  gap: { height: space.xs },
+  rowMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, marginTop: 4 },
+  emptyBox: {
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.borderStrong,
   },
-  pressed: { opacity: 0.6 },
-  rowMain: { flex: 1, gap: 2 },
-  rowTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
-  small: { fontSize: 13 },
+  proof: {
+    flexDirection: 'row',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: tones.success.border,
+    backgroundColor: colors.surface,
+  },
+  proofPressed: { backgroundColor: colors.surfaceNested },
+  seal: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: tones.success.border,
+    backgroundColor: tones.success.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proofMain: { flex: 1, gap: 4 },
+  proofLabel: { color: colors.success },
+  proofTitle: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 22, color: colors.text },
+  perforation: {
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.borderStrong,
+    marginVertical: 4,
+  },
 });

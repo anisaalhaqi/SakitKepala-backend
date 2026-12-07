@@ -1,10 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Linking, StyleSheet, Text, View } from 'react-native';
+import Feather from '@expo/vector-icons/Feather';
 import * as Clipboard from 'expo-clipboard';
 import * as Api from '../ApiService';
 import { getDraft, setDraft } from '../drafts';
 import { validateSummary, LIMITS } from '../validation';
-import { Banner, Body, Button, Card, EmptyState, Field, Label, Loading, Pill, Screen, Title, colors, formatDate } from '../ui';
+import {
+  AttemptDots,
+  Badge,
+  Banner,
+  Body,
+  Button,
+  Card,
+  EmptyState,
+  FadeIn,
+  Label,
+  Mono,
+  PressableScale,
+  Screen,
+  SectionHeader,
+  Skeleton,
+  SkeletonCard,
+  StatusPill,
+  TextField,
+  colors,
+  fonts,
+  motion,
+  radius,
+  sizes,
+  space,
+  tones,
+  type,
+  formatDate,
+  useReducedMotion,
+} from '../ui';
 
 function exportText(data) {
   return [
@@ -24,21 +53,116 @@ function exportText(data) {
   ].join('\n');
 }
 
-function PartnerBlock({ title, block, render }) {
-  if (block.status === 'ok' || block.status === 'stale') {
-    return (
-      <View style={styles.partner}>
-        <Label>{title}</Label>
-        {block.status === 'stale' ? <Body muted>Data dari cache, mungkin tidak terbaru.</Body> : null}
-        {block.items.map((item, i) => (
-          <View key={`${item.title}-${i}`} style={styles.partnerItem}>
-            {render(item)}
-          </View>
-        ))}
+// ------------------------------------------------------------------ bagian-bagian layar
+
+function TopBar({ onBack, status, final }) {
+  return (
+    <View style={styles.topBar}>
+      <PressableScale
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel="Kembali"
+        hitSlop={4}
+        style={styles.back}
+        pressedStyle={styles.backPressed}
+      >
+        <Feather name="chevron-left" size={22} color={colors.text} />
+      </PressableScale>
+      <Label style={styles.topBarTitle}>Detail sesi</Label>
+      {status ? <StatusPill status={status} final={final} /> : <View />}
+    </View>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <View style={styles.skeleton} accessibilityLabel="Memuat sesi…">
+      <Skeleton width="30%" height={12} />
+      <Skeleton height={26} />
+      <Skeleton width="70%" height={26} />
+      <SkeletonCard lines={6} style={styles.skeletonGap} />
+      <SkeletonCard lines={3} />
+    </View>
+  );
+}
+
+// Ikon gembok terbuka yang "muncul" saat hasil akhir terbuka.
+function UnlockMark() {
+  const reduce = useReducedMotion();
+  const pop = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduce) {
+      pop.setValue(1);
+      return;
+    }
+    Animated.timing(pop, {
+      toValue: 1,
+      duration: motion.slow,
+      easing: Easing.out(Easing.back(2)),
+      useNativeDriver: true,
+    }).start();
+  }, [reduce, pop]);
+  const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
+  return (
+    <Animated.View style={[styles.mark, styles.markSuccess, { opacity: pop, transform: [{ scale }] }]}>
+      <Feather name="unlock" size={18} color={colors.success} />
+    </Animated.View>
+  );
+}
+
+// Area hasil akhir saat masih LOCKED: tidak ada konten hasil, hanya penanda terkunci.
+function LockedResult({ final, exportEnabled }) {
+  return (
+    <Card variant="outline" accessibilityLabel="Hasil akhir terkunci">
+      <View style={styles.lockedHead}>
+        <View style={[styles.mark, final && styles.markDanger]}>
+          <Feather name="lock" size={18} color={final ? colors.danger : colors.accent} />
+        </View>
+        <View style={styles.flex}>
+          <Label>Hasil akhir</Label>
+          <Text style={type.heading}>{final ? 'Tetap terkunci' : 'Terkunci'}</Text>
+        </View>
       </View>
-    );
-  }
-  return null; // empty / unavailable / disabled: disembunyikan, belajar tetap jalan
+      <Body muted small>
+        {final
+          ? 'Percobaan sudah habis, jadi hasil akhir sesi ini tidak dapat dibuka.'
+          : 'Hasil akhir terbuka setelah kamu lolos logic checkpoint di atas.'}
+      </Body>
+      <View style={styles.actions}>
+        <Button title="Salin hasil akhir" icon="copy" variant="secondary" disabled />
+        <Button
+          title={exportEnabled ? 'Ekspor dengan catatan pemahaman' : 'Ekspor · Khusus Pro'}
+          icon="share"
+          variant="secondary"
+          disabled
+        />
+      </View>
+    </Card>
+  );
+}
+
+function PartnerBlock({ title, source, icon, block, render }) {
+  // empty / unavailable / disabled (atau tanpa item): disembunyikan, belajar tetap jalan
+  if (!(block.status === 'ok' || block.status === 'stale') || !block.items.length) return null;
+  return (
+    <Card compact>
+      <View style={styles.partnerHead}>
+        <View style={styles.partnerTitleRow}>
+          <Feather name={icon} size={16} color={colors.accent} />
+          <View style={styles.flex}>
+            <Text style={type.heading}>{title}</Text>
+            <Mono>{source}</Mono>
+          </View>
+        </View>
+        {block.status === 'stale' ? <Badge label="Mungkin tidak terbaru" tone="warning" icon="clock" /> : null}
+      </View>
+      {block.items.map((item, i) => (
+        <Card key={`${item.title}-${i}`} variant="nested" compact>
+          {render(item)}
+        </Card>
+      ))}
+    </Card>
+  );
 }
 
 function References({ refs }) {
@@ -47,44 +171,65 @@ function References({ refs }) {
   const visible = [liveSessions, materials].some((b) => (b.status === 'ok' || b.status === 'stale') && b.items.length);
   if (!visible) return null;
   return (
-    <Card>
-      <Title>Belajar lebih lanjut</Title>
+    <View style={styles.section}>
+      <SectionHeader title="Belajar lebih lanjut" icon="compass" />
       <PartnerBlock
-        title="Sesi siaran terkait · Sistem Siaran Belajar"
+        title="Sesi siaran terkait"
+        source="Sistem Siaran Belajar"
+        icon="radio"
         block={liveSessions}
         render={(item) => (
           <>
             <Text style={styles.partnerTitle}>{item.title}</Text>
-            {item.description ? <Body muted>{item.description}</Body> : null}
-            {item.tags?.length ? <Body muted>#{item.tags.join(' #')}</Body> : null}
-          </>
-        )}
-      />
-      <PartnerBlock
-        title="Materi terkait · LensAjar"
-        block={materials}
-        render={(item) => (
-          <>
-            <Text style={styles.partnerTitle}>{item.title}</Text>
-            {item.summary ? <Body muted>{item.summary}</Body> : null}
-            {Array.isArray(item.key_points)
-              ? item.key_points.map((point, j) => (
-                  <Body key={`${item.title}-kp-${j}`} muted>
-                    • {point}
-                  </Body>
-                ))
-              : null}
-            {item.url ? (
-              <Pressable onPress={() => Linking.openURL(item.url).catch(() => {})} accessibilityRole="link">
-                <Text style={styles.link}>Buka materi</Text>
-              </Pressable>
+            {item.description ? <Body muted small>{item.description}</Body> : null}
+            {item.tags?.length ? (
+              <View style={styles.tags}>
+                {item.tags.map((tag, k) => (
+                  <Badge key={`${tag}-${k}`} label={`#${tag}`} />
+                ))}
+              </View>
             ) : null}
           </>
         )}
       />
-    </Card>
+      <PartnerBlock
+        title="Materi terkait"
+        source="LensAjar"
+        icon="file-text"
+        block={materials}
+        render={(item) => (
+          <>
+            <Text style={styles.partnerTitle}>{item.title}</Text>
+            {item.summary ? <Body muted small>{item.summary}</Body> : null}
+            {Array.isArray(item.key_points)
+              ? item.key_points.map((point, j) => (
+                  <View key={`${item.title}-kp-${j}`} style={styles.bullet}>
+                    <View style={styles.bulletDot} />
+                    <Body muted small style={styles.flex}>
+                      {point}
+                    </Body>
+                  </View>
+                ))
+              : null}
+            {item.url ? (
+              <Button
+                title="Buka materi"
+                icon="external-link"
+                variant="ghost"
+                size="sm"
+                style={styles.linkButton}
+                onPress={() => Linking.openURL(item.url).catch(() => {})}
+                accessibilityHint="Membuka materi di browser"
+              />
+            ) : null}
+          </>
+        )}
+      />
+    </View>
   );
 }
+
+// ------------------------------------------------------------------ layar
 
 export default function DetailSesiScreen({ navigation, route }) {
   const { sessionId, initial } = route.params;
@@ -134,6 +279,7 @@ export default function DetailSesiScreen({ navigation, route }) {
   };
 
   const submit = async () => {
+    if (submitting) return;
     const found = validateSummary(summary);
     setFieldError(found.summary || null);
     setSubmitError(null);
@@ -179,104 +325,244 @@ export default function DetailSesiScreen({ navigation, route }) {
     }
   };
 
-  if (loading) return <Loading label="Memuat sesi…" />;
+  const goBack = () => navigation.goBack();
+
+  if (loading) {
+    return (
+      <Screen edges={['top', 'bottom']}>
+        <TopBar onBack={goBack} />
+        <DetailSkeleton />
+      </Screen>
+    );
+  }
 
   if (!session) {
     const notFound = loadError?.status === 404;
     return (
-      <Screen>
-        <EmptyState title={notFound ? 'Sesi tidak ditemukan' : 'Sesi gagal dimuat'}>
+      <Screen edges={['top', 'bottom']}>
+        <TopBar onBack={goBack} />
+        <EmptyState
+          icon={notFound ? 'search' : 'wifi-off'}
+          tone={notFound ? undefined : 'danger'}
+          title={notFound ? 'Sesi tidak ditemukan' : 'Sesi gagal dimuat'}
+          action={
+            notFound ? (
+              <Button title="Kembali" variant="secondary" onPress={goBack} />
+            ) : (
+              <Button
+                title="Coba lagi"
+                icon="rotate-cw"
+                onPress={() => {
+                  setLoading(true);
+                  load();
+                }}
+              />
+            )
+          }
+        >
           {notFound ? 'Sesi ini tidak ada atau bukan milik akunmu.' : loadError?.message}
         </EmptyState>
-        {notFound ? (
-          <Button title="Kembali" variant="secondary" onPress={() => navigation.goBack()} />
-        ) : (
-          <Button title="Coba lagi" onPress={() => { setLoading(true); load(); }} />
-        )}
       </Screen>
     );
   }
 
   const unlocked = session.status === 'UNLOCKED';
   const lockedFinal = !unlocked && (session.attempts_left === 0 || result?.locked_final);
+  const attemptsLeft = lockedFinal ? 0 : session.attempts_left;
+  const failedFeedback = !unlocked && result && !result.passed ? result.feedback : null;
+  const feedbackTone = attemptsLeft <= 1 ? 'warning' : 'info';
+  const longQuestion = (session.question || '').length > 160;
 
   return (
-    <Screen refreshing={false} onRefresh={load}>
-      <View style={styles.head}>
-        <Pill status={session.status} />
-        <Title>{session.topic}</Title>
-        <Body muted>{session.question}</Body>
-      </View>
+    <Screen refreshing={false} onRefresh={load} edges={['top', 'bottom']}>
+      <TopBar onBack={goBack} status={session.status} final={lockedFinal} />
+
+      {/* Header: topik (mono) + pertanyaan (judul) */}
+      <FadeIn style={styles.head}>
+        <View style={styles.topicRow}>
+          <Feather name="hash" size={13} color={colors.accent} />
+          <Mono style={styles.topic} numberOfLines={2}>
+            {session.topic}
+          </Mono>
+        </View>
+        <Text accessibilityRole="header" style={longQuestion ? styles.questionLong : type.title} selectable>
+          {session.question}
+        </Text>
+      </FadeIn>
 
       {loadError ? <Banner onRetry={load}>{loadError.message}</Banner> : null}
 
-      <Card>
-        <Label>Penjelasan</Label>
-        <Body selectable>{session.explanation}</Body>
-      </Card>
+      {/* 1. Penjelasan: selalu terbuka */}
+      <FadeIn index={1}>
+        <Card>
+          <SectionHeader title="Penjelasan" icon="book-open" />
+          <Body selectable>{session.explanation}</Body>
+        </Card>
+      </FadeIn>
 
+      {/* 2. Form intisari (logic checkpoint) */}
+      {!unlocked ? (
+        <FadeIn index={2}>
+          <Card tone={lockedFinal ? tones.danger : undefined}>
+            <SectionHeader
+              title="Logic checkpoint"
+              icon="edit-3"
+              right={<AttemptDots left={attemptsLeft} />}
+            />
+
+            {lockedFinal ? (
+              <Banner tone="danger" title="Percobaan 3/3 sudah habis">
+                Hasil akhir tetap terkunci, tetapi penjelasan di atas tetap bisa kamu baca.
+              </Banner>
+            ) : (
+              <Body muted small>
+                Tulis ulang intisari penjelasan dengan kata-katamu sendiri. Sisa percobaan: {session.attempts_left} dari 3.
+              </Body>
+            )}
+
+            {failedFeedback ? (
+              <Card variant="nested" compact tone={lockedFinal ? tones.danger : tones[feedbackTone]}>
+                <View style={styles.feedbackHead}>
+                  <Label style={{ color: (lockedFinal ? tones.danger : tones[feedbackTone]).fg }}>Feedback penilaian</Label>
+                  <AttemptDots left={attemptsLeft} showLabel={false} />
+                </View>
+                <Body small style={styles.feedbackText}>
+                  {failedFeedback}
+                </Body>
+              </Card>
+            ) : null}
+
+            {submitError ? (
+              <Banner
+                onRetry={
+                  submitError.code === 'TIMEOUT' || submitError.code === 'NETWORK' || submitError.status === 503
+                    ? submit
+                    : undefined
+                }
+              >
+                {submitError.message}
+              </Banner>
+            ) : null}
+
+            <TextField
+              label="Intisari pemahaman"
+              value={summary}
+              onChangeText={changeSummary}
+              error={fieldError}
+              max={LIMITS.summary.max}
+              helper={`Minimal ${LIMITS.summary.min} karakter, dengan kata-katamu sendiri.`}
+              multiline
+              minHeight={180}
+              editable={!lockedFinal && !submitting}
+              placeholder={`Minimal ${LIMITS.summary.min} karakter`}
+            />
+            <Button
+              title={submitting ? 'Menilai intisari…' : 'Kirim intisari'}
+              icon="send"
+              onPress={submit}
+              loading={submitting}
+              disabled={lockedFinal}
+            />
+            {submitting ? (
+              <Mono accessibilityLiveRegion="polite">AI sedang menilai intisarimu. Bisa memakan waktu hingga 30 detik.</Mono>
+            ) : null}
+          </Card>
+        </FadeIn>
+      ) : null}
+
+      {unlocked && result?.passed ? <Banner tone="success" title="Lolos checkpoint">{result.feedback}</Banner> : null}
+
+      {/* 3. Hasil akhir: konten hanya saat UNLOCKED */}
       {unlocked ? (
-        <Card style={styles.unlocked}>
-          <Label>Hasil akhir</Label>
-          <Body selectable={session.copy_enabled}>{session.final_result}</Body>
-          {copyNote ? <Banner tone="info">{copyNote}</Banner> : null}
-          <Button title="Salin hasil akhir" onPress={copyResult} disabled={!session.copy_enabled} />
-          <Button
-            title={session.export_enabled ? 'Ekspor dengan catatan pemahaman' : 'Ekspor · Khusus Pro'}
-            variant="secondary"
-            onPress={exportResult}
-            loading={exporting}
-            disabled={!session.export_enabled}
-            accessibilityHint="Menyalin hasil akhir dan catatan pemahaman ke clipboard"
-          />
-        </Card>
-      ) : lockedFinal ? (
-        <Card>
-          <Banner tone="error">
-            Percobaan 3/3 sudah habis. Hasil akhir tetap terkunci, tetapi penjelasan di atas tetap bisa kamu baca.
-          </Banner>
-          {result?.feedback ? <Body muted>{result.feedback}</Body> : null}
-        </Card>
+        // key berbeda agar panel dipasang ulang dan transisi LOCKED → UNLOCKED terlihat
+        <FadeIn key="result-unlocked" index={2}>
+          <Card tone={tones.success}>
+            <View style={styles.lockedHead}>
+              <UnlockMark />
+              <View style={styles.flex}>
+                <Label style={styles.successLabel}>Hasil akhir</Label>
+                <Text style={type.heading}>Terbuka</Text>
+              </View>
+            </View>
+            <Card variant="nested" compact>
+              <Body selectable={session.copy_enabled}>{session.final_result}</Body>
+            </Card>
+            {copyNote ? <Banner tone="info">{copyNote}</Banner> : null}
+            <View style={styles.actions}>
+              <Button title="Salin hasil akhir" icon="copy" onPress={copyResult} disabled={!session.copy_enabled} />
+              <Button
+                title={session.export_enabled ? 'Ekspor dengan catatan pemahaman' : 'Ekspor · Khusus Pro'}
+                icon="share"
+                variant="secondary"
+                onPress={exportResult}
+                loading={exporting}
+                disabled={!session.export_enabled}
+                accessibilityHint="Menyalin hasil akhir dan catatan pemahaman ke clipboard"
+              />
+            </View>
+          </Card>
+        </FadeIn>
       ) : (
-        <Card>
-          <Label>Logic checkpoint</Label>
-          <Body muted>
-            Tulis ulang intisari penjelasan dengan kata-katamu sendiri. Sisa percobaan: {session.attempts_left} dari 3.
-          </Body>
-          {result && !result.passed ? <Banner tone="warning">{result.feedback}</Banner> : null}
-          {submitError ? (
-            <Banner onRetry={submitError.code === 'TIMEOUT' || submitError.code === 'NETWORK' || submitError.status === 503 ? submit : undefined}>
-              {submitError.message}
-            </Banner>
-          ) : null}
-          <Field
-            label="Intisari pemahaman"
-            value={summary}
-            onChangeText={changeSummary}
-            error={fieldError}
-            max={LIMITS.summary.max}
-            multiline
-            placeholder={`Minimal ${LIMITS.summary.min} karakter`}
-          />
-          <Button title="Kirim intisari" onPress={submit} loading={submitting} />
-        </Card>
+        <FadeIn key="result-locked" index={3}>
+          <LockedResult final={lockedFinal} exportEnabled={session.export_enabled} />
+        </FadeIn>
       )}
 
-      {unlocked && result?.passed ? <Banner tone="success">{result.feedback}</Banner> : null}
-
+      {/* 4. Referensi terkait (opsional) */}
       <References refs={refs} />
 
-      <Body muted style={styles.meta}>Dibuat {formatDate(session.created_at)}</Body>
+      <Mono style={styles.meta}>Dibuat {formatDate(session.created_at)}</Mono>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  head: { gap: 8 },
-  unlocked: { borderColor: colors.good },
-  partner: { gap: 8 },
-  partnerItem: { gap: 4, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
-  partnerTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
-  link: { color: colors.primary, fontWeight: '600', fontSize: 14 },
-  meta: { fontSize: 13, textAlign: 'center' },
+  flex: { flex: 1 },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, marginHorizontal: -space.xs },
+  back: {
+    width: sizes.touch,
+    height: sizes.touch,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backPressed: { backgroundColor: colors.surfaceNested },
+  topBarTitle: { flex: 1 },
+  skeleton: { gap: space.sm, marginTop: space.sm },
+  skeletonGap: { marginTop: space.sm },
+
+  head: { gap: space.xs, paddingBottom: space.xs },
+  topicRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  topic: { color: colors.accentStrong, flexShrink: 1 },
+  questionLong: { ...type.heading, fontFamily: fonts.medium, fontSize: 19, lineHeight: 27 },
+
+  feedbackHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  feedbackText: { color: colors.text },
+
+  lockedHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  mark: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surfaceNested,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  markSuccess: { borderColor: tones.success.border, backgroundColor: tones.success.bg },
+  markDanger: { borderColor: tones.danger.border, backgroundColor: tones.danger.bg },
+  successLabel: { color: colors.success },
+  actions: { gap: space.xs },
+
+  section: { gap: space.sm, marginTop: space.xs },
+  partnerHead: { gap: space.xs },
+  partnerTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xs },
+  partnerTitle: { fontFamily: fonts.semibold, fontSize: 15, lineHeight: 21, color: colors.text },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bullet: { flexDirection: 'row', gap: space.xs, alignItems: 'flex-start' },
+  bulletDot: { width: 4, height: 4, borderRadius: radius.pill, backgroundColor: colors.accent, marginTop: 9 },
+  linkButton: { alignSelf: 'flex-start', marginLeft: -space.sm },
+
+  meta: { textAlign: 'center', marginTop: space.sm },
 });
