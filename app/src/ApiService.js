@@ -91,7 +91,10 @@ export function errorFromResponse(status, body) {
   return new ApiError(fallback, { status });
 }
 
-export async function request(path, { method = 'GET', body, auth = true, timeout = TIMEOUT_DEFAULT_MS, baseUrl = API_URL } = {}) {
+export async function request(
+  path,
+  { method = 'GET', body, auth = true, timeout = TIMEOUT_DEFAULT_MS, baseUrl = API_URL, logoutOn401 = true } = {},
+) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (auth && authToken) headers.Authorization = `Bearer ${authToken}`;
@@ -119,7 +122,7 @@ export async function request(path, { method = 'GET', body, auth = true, timeout
   if (response.ok) return data;
 
   const error = errorFromResponse(response.status, data);
-  if (response.status === 401 && auth && authToken && unauthorizedHandler) {
+  if (response.status === 401 && logoutOn401 && auth && authToken && unauthorizedHandler) {
     unauthorizedHandler(error);
   }
   throw error;
@@ -169,11 +172,15 @@ function normalizeBlock(block) {
   return { status, items };
 }
 
-// Sesi siaran (Sistem Siaran Belajar) dan materi (Sistem Materi Belajar) dengan topic yang sama.
-// Tidak pernah melempar error: mitra yang mati tidak boleh menghentikan alur belajar.
-export async function getReferences(id) {
+// Sesi siaran dan materi mitra (LensAjar) untuk topic sesi, dari layanan integrasi (di luar STB).
+// Tidak pernah melempar error: mitra yang mati tidak boleh menghentikan alur belajar,
+// dan 401 dari layanan integrasi tidak boleh membuat pengguna ter-logout.
+export async function getReferences(topic) {
   try {
-    const data = await request(`/sessions/${encodeURIComponent(id)}/references`, { baseUrl: INTEGRATION_URL });
+    const data = await request(`/references?topic=${encodeURIComponent(topic)}`, {
+      baseUrl: INTEGRATION_URL,
+      logoutOn401: false,
+    });
     return {
       topic: data?.topic || '',
       liveSessions: normalizeBlock(data?.live_sessions),

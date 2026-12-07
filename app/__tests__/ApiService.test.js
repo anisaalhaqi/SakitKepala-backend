@@ -102,8 +102,8 @@ test('getReferences menerjemahkan blok mitra', async () => {
       materials: { status: 'stale', items: [{ title: 'Modul rekursi', url: 'https://x.y', summary: '' }] },
     }),
   );
-  const refs = await Api.getReferences('s1');
-  expect(fetch.mock.calls[0][0]).toBe(`${Api.INTEGRATION_URL}/sessions/s1/references`);
+  const refs = await Api.getReferences('gizi seimbang');
+  expect(fetch.mock.calls[0][0]).toBe(`${Api.INTEGRATION_URL}/references?topic=gizi%20seimbang`);
   expect(refs.liveSessions.status).toBe('ok');
   expect(refs.materials.status).toBe('stale');
   expect(refs.materials.items).toHaveLength(1);
@@ -111,7 +111,18 @@ test('getReferences menerjemahkan blok mitra', async () => {
 
 test('getReferences tidak melempar error bila layanan integrasi mati', async () => {
   fetch.mockRejectedValue(new TypeError('Network request failed'));
-  const refs = await Api.getReferences('s1');
+  const refs = await Api.getReferences('rekursi');
   expect(refs.liveSessions).toEqual({ status: 'unavailable', items: [] });
   expect(refs.materials).toEqual({ status: 'unavailable', items: [] });
+});
+
+test('401 dari layanan integrasi tidak membuat pengguna logout', async () => {
+  const onUnauthorized = jest.fn();
+  Api.setUnauthorizedHandler(onUnauthorized);
+  Api.setToken('abc');
+  fetch.mockResolvedValue(jsonResponse(401, { detail: 'Token tidak valid atau kedaluwarsa' }));
+  const refs = await Api.getReferences('rekursi');
+  expect(refs.materials.status).toBe('unavailable');
+  expect(onUnauthorized).not.toHaveBeenCalled();
+  Api.setUnauthorizedHandler(null);
 });

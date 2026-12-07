@@ -31,6 +31,8 @@ def parse_api_keys(raw: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Settings:
+    # "core" = microservice di STB (semua rute); "integration" = layanan integrasi di luar STB (hanya ACL + health)
+    service_mode: str
     db_path: str
     jwt_secret: str
     jwt_ttl_seconds: int
@@ -69,7 +71,12 @@ def get_settings() -> Settings:
     if provider not in {"mock", "http"}:
         raise RuntimeError("AI_PROVIDER harus 'mock' atau 'http'")
 
+    mode = os.getenv("SERVICE_MODE", "core").strip().lower()
+    if mode not in {"core", "integration"}:
+        raise RuntimeError("SERVICE_MODE harus 'core' atau 'integration'")
+
     s = Settings(
+        service_mode=mode,
         db_path=os.getenv("DB_PATH", "/data/app.db"),
         jwt_secret=secret,
         jwt_ttl_seconds=int(os.getenv("JWT_TTL_SECONDS", "3600")),

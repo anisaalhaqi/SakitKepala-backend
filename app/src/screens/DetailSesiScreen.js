@@ -121,8 +121,12 @@ export default function DetailSesiScreen({ navigation, route }) {
 
   useEffect(() => {
     load();
-    Api.getReferences(sessionId).then((r) => alive.current && setRefs(r));
-  }, [load, sessionId]);
+  }, [load]);
+
+  const topic = session?.topic;
+  useEffect(() => {
+    if (topic) Api.getReferences(topic).then((r) => alive.current && setRefs(r));
+  }, [topic]);
 
   const changeSummary = (text) => {
     setSummary(text);

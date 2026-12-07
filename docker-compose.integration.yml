@@ -1,0 +1,19 @@
+# Layanan integrasi (Tugas 3): JANGAN dijalankan di STB. Jalankan di laptop / server lain:
+#   cp .env.integration.example .env.integration   (isi JWT_SECRET = milik STB, dan key mitra)
+#   docker compose -f docker-compose.integration.yml up -d --build
+#   curl http://localhost:8100/api/health          -> "service":"SakitKepala-integration"
+# Image sama dengan microservice, tetapi SERVICE_MODE=integration hanya memasang
+# GET /api/references?topic= + /api/health, tanpa database dan tanpa AI.
+# Aplikasi mobile: EXPO_PUBLIC_INTEGRATION_URL=http://<IP-laptop>:8100/api
+name: sakitkepala-integration  # terpisah dari stack microservice
+services:
+  integration:
+    build: ./core-service
+    restart: unless-stopped
+    env_file: .env.integration
+    environment:
+      SERVICE_MODE: integration
+      AI_PROVIDER: mock   # tidak dipakai di mode integrasi; mencegah validasi konfigurasi AI
+    ports:
+      - "8100:8000"
+    mem_limit: 128m

@@ -45,8 +45,12 @@ def _unauthorized(msg: str, scheme: str) -> HTTPException:
     return HTTPException(status_code=401, detail=msg, headers={"WWW-Authenticate": scheme})
 
 
-def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> sqlite3.Row:
-    """Pengguna aplikasi mobile yang sudah login (JWT Bearer)."""
+def token_user_id(creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> int:
+    """ID pengguna dari JWT yang tanda tangannya valid, tanpa membaca database.
+
+    Dipakai layanan integrasi yang berjalan terpisah dari STB (tidak punya database pengguna);
+    cukup memakai JWT_SECRET yang sama dengan microservice.
+    """
     if creds is None:
         raise _unauthorized("Token tidak ada", "Bearer")
     try:
@@ -56,9 +60,13 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer_sch
             algorithms=["HS256"],
             options={"require": ["exp", "sub"]},
         )
-        user_id = int(payload["sub"])
+        return int(payload["sub"])
     except (jwt.PyJWTError, ValueError):
         raise _unauthorized("Token tidak valid atau kedaluwarsa", "Bearer")
+
+
+def current_user(user_id: int = Depends(token_user_id)) -> sqlite3.Row:
+    """Pengguna aplikasi mobile yang sudah login (JWT Bearer)."""
     with db.tx() as con:
         user = con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if user is None:

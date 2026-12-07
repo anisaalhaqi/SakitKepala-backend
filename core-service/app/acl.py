@@ -5,7 +5,9 @@ menjalar ke konteks Validasi Pemahaman. Mitra mati/kosong => layanan inti tetap 
 (timeout pendek + cache + status yang jelas), sesuai aturan "tahan gangguan".
 
 Dimatikan secara default (PARTNERS_ENABLED=false). Dokumen tugas meminta layanan integrasi
-(Tugas 3) tidak berjalan di STB; modul ini bisa dipindahkan utuh ke layanan integrasi di server lain.
+(Tugas 3) tidak berjalan di STB: jalankan image yang sama dengan SERVICE_MODE=integration di laptop/server
+lain (lihat docker-compose.integration.yml). Mode itu hanya memasang `router` (GET /api/references?topic=)
+yang tidak membutuhkan database; token pengguna diverifikasi dengan JWT_SECRET yang sama.
 Path endpoint mitra di env harus disesuaikan dengan kontrak mereka (OpenAPI/Postman di API Registry).
 """
 from __future__ import annotations
@@ -18,11 +20,11 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from .config import get_settings
-from .security import current_user
+from .security import current_user, token_user_id
 from .validation import load_own_session
 
 MAX_ITEMS = 5
@@ -196,7 +198,8 @@ def get_clients() -> dict[str, PartnerClient]:
 
 # --------------------------------------------------------------- endpoint
 
-router = APIRouter(prefix="/api", tags=["Referensi mitra (ACL)"])
+router = APIRouter(prefix="/api", tags=["Referensi mitra (ACL)"])  # tanpa database: aman di layanan integrasi
+session_router = APIRouter(prefix="/api", tags=["Referensi mitra (ACL)"])  # butuh database sesi (microservice)
 
 
 class PartnerBlock(BaseModel):
@@ -210,13 +213,25 @@ class ReferencesOut(BaseModel):
     materials: PartnerBlock
 
 
-@router.get("/sessions/{sid}/references", response_model=ReferencesOut, summary="Ambil referensi siaran & materi mitra sesuai topic sesi")
-def references(sid: str, user=Depends(current_user)):
-    """Sesi siaran + materi terkait topic sesi. Selalu 200; kegagalan mitra hanya tampil di `status`."""
-    session = load_own_session(sid, user)
+def _references_for(topic: str) -> ReferencesOut:
     clients = get_clients()
     return ReferencesOut(
-        topic=session["topic"],
-        live_sessions=PartnerBlock(**clients["live_sessions"].fetch(session["topic"])),
-        materials=PartnerBlock(**clients["materials"].fetch(session["topic"])),
+        topic=topic,
+        live_sessions=PartnerBlock(**clients["live_sessions"].fetch(topic)),
+        materials=PartnerBlock(**clients["materials"].fetch(topic)),
     )
+
+
+@router.get("/references", response_model=ReferencesOut, summary="Ambil referensi siaran & materi mitra untuk sebuah topic")
+def references_by_topic(
+    topic: str = Query(..., min_length=2, max_length=80, description="Topic sesi belajar"),
+    _user_id: int = Depends(token_user_id),
+):
+    """Dipanggil aplikasi ke **layanan integrasi** (di luar STB). Selalu 200; kegagalan mitra hanya tampil di `status`."""
+    return _references_for(topic.strip())
+
+
+@session_router.get("/sessions/{sid}/references", response_model=ReferencesOut, summary="Ambil referensi siaran & materi mitra sesuai topic sesi")
+def references(sid: str, user=Depends(current_user)):
+    """Sesi siaran + materi terkait topic sesi. Selalu 200; kegagalan mitra hanya tampil di `status`."""
+    return _references_for(load_own_session(sid, user)["topic"])

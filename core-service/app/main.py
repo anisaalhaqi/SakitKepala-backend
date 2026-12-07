@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -10,6 +11,9 @@ from . import acl, auth_routes, db, public_api, quota, validation
 from .config import get_settings
 
 log = logging.getLogger("SakitKepala")
+
+# Dibaca saat impor karena menentukan rute yang dipasang. Layanan integrasi (Tugas 3) tidak boleh di STB.
+INTEGRATION_MODE = os.getenv("SERVICE_MODE", "core").strip().lower() == "integration"
 
 DESCRIPTION = """
 Core service **Uji Paham Belajar**: AI sebagai pendamping belajar, bukan penyedia jawaban instan.
@@ -91,9 +95,12 @@ TAGS = [
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()  # gagal cepat bila konfigurasi salah
-    db.init_db()
-    if s.ai_provider == "mock":
-        log.warning("AI_PROVIDER=mock: hanya untuk pengembangan. Ganti ke 'http' sebelum demo/penilaian.")
+    if INTEGRATION_MODE:
+        log.info("SERVICE_MODE=integration: hanya referensi mitra (ACL) + health, tanpa database.")
+    else:
+        db.init_db()
+        if s.ai_provider == "mock":
+            log.warning("AI_PROVIDER=mock: hanya untuk pengembangan. Ganti ke 'http' sebelum demo/penilaian.")
     yield
 
 
@@ -108,11 +115,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(auth_routes.router)
-app.include_router(quota.router)
-app.include_router(validation.router)
-app.include_router(acl.router)
-app.include_router(public_api.router)
+app.include_router(acl.router)  # GET /api/references?topic= (tanpa database)
+if not INTEGRATION_MODE:
+    app.include_router(auth_routes.router)
+    app.include_router(quota.router)
+    app.include_router(validation.router)
+    app.include_router(acl.session_router)
+    app.include_router(public_api.router)
 
 
 @app.get(
@@ -121,6 +130,8 @@ app.include_router(public_api.router)
     summary="Cek status microservice dan koneksi database",
 )
 def health():
+    if INTEGRATION_MODE:
+        return {"status": "ok", "service": "SakitKepala-integration", "version": app.version}
     try:
         with db.tx() as con:
             con.execute("SELECT 1").fetchone()

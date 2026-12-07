@@ -105,6 +105,7 @@ _versi kontrak_ (`/v1`, field `contract_version`).
 | POST   | `/api/sessions/{id}/checkpoint`   | JWT     | Kirim intisari `{summary}` (30-2000 karakter)                     |
 | GET    | `/api/sessions/{id}/export`       | JWT     | Ekspor (UNLOCKED + Pro)                                           |
 | GET    | `/api/sessions/{id}/references`   | JWT     | Sesi siaran + materi mitra untuk topic sesi (ACL)                 |
+| GET    | `/api/references?topic=`          | JWT     | Sama, berdasarkan topic; dipakai aplikasi ke **layanan integrasi** |
 | GET    | `/api/proof-of-learning`          | JWT     | Riwayat bukti belajar                                             |
 | GET    | `/api/public/v1/qa?topic=`        | API key | Pasangan Q&A per topic (untuk FAQ Materi Belajar)                 |
 | GET    | `/api/public/v1/questions?topic=` | API key | Daftar pertanyaan (pemantik diskusi Siaran Belajar)               |
@@ -181,7 +182,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 cd core-service
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest -q                                   # 35 test
+pytest -q                                   # 42 test
 JWT_SECRET=$(openssl rand -hex 32) DB_PATH=./dev.db uvicorn app.main:app --port 8000
 # buka http://localhost:8000/api/docs
 ```
@@ -249,6 +250,22 @@ python scripts/smoke_test.py https://sakitkepala.stei.site --api-key <KEY_MITRA>
 docker compose cp core-service:/data/app.db ./backup-$(date +%F).db
 ```
 
+### Layanan integrasi (Tugas 3, di luar STB)
+
+Integrasi ke kelompok mitra **tidak berjalan di STB**. Image yang sama dijalankan di laptop / server lain dengan
+`SERVICE_MODE=integration`: hanya `GET /api/references?topic=` dan `/api/health` yang dipasang, tanpa database dan AI.
+Token login dari aplikasi diverifikasi dengan `JWT_SECRET` yang sama dengan STB.
+
+```bash
+cp .env.integration.example .env.integration   # isi JWT_SECRET (= milik STB) dan key LensAjar
+docker compose -f docker-compose.integration.yml up -d --build
+curl http://localhost:8100/api/health          # "service":"SakitKepala-integration"
+```
+
+Aplikasi mobile mengarah ke layanan ini lewat `EXPO_PUBLIC_INTEGRATION_URL=http://<IP-laptop>:8100/api`
+(HP dan laptop di jaringan yang sama), atau ke hostname publik terpisah bila dibuatkan tunnel Cloudflare sendiri.
+Bila layanan integrasi mati, blok "Materi terkait" disembunyikan dan alur belajar tetap berjalan.
+
 ## 8. Pengujian
 
 `pytest -q` di `core-service/` menjalankan 32 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
@@ -265,9 +282,9 @@ serta ACL (variasi skema mitra, mitra mati, cache basi).
   ringkasan, poin penting, dan tautan bacaan satu topik. ACL menerjemahkannya menjadi item `materials`
   (`title`, `summary`, `key_points`, `url`). Katalog LensAjar terbatas (mis. `fotosintesis`, `gravitasi`, `gizi-seimbang`,
   `lingkaran`, `bangun-datar`); topik lain dijawab `404` dan tampil sebagai `empty`, bukan error.
-  Aktifkan dengan `PARTNERS_ENABLED=true`, `PARTNER_MATERI_BASE_URL=https://imut.stei.site/api`,
-  `PARTNER_MATERI_PATH=/content/{topic_slug}`, dan `PARTNER_MATERI_API_KEY` dari LensAjar.
+  Dikonfigurasi di layanan integrasi (`.env.integration`, lihat bagian 7), bukan di STB.
 - **ACL mitra** dimatikan secara default (`/references` menjawab `disabled`).
   Bila mitra mati atau dimatikan, aplikasi menyembunyikan bagian referensi dan checkpoint tetap berjalan normal. Path endpoint mitra (`PARTNER_*_PATH`) harus disesuaikan dengan kontrak mereka di API Registry.
-  Aturan STB melarang layanan integrasi (Tugas 3) berjalan di STB, sehingga `acl.py` dapat dipindahkan ke layanan integrasi di server lain.
+  Aturan STB melarang layanan integrasi (Tugas 3) berjalan di STB, sehingga `acl.py` dijalankan sebagai layanan integrasi
+  terpisah (`SERVICE_MODE=integration`, `docker-compose.integration.yml`).
 - Data uji saja; jangan simpan data pribadi asli pengguna di STB.
