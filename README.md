@@ -106,6 +106,10 @@ _versi kontrak_ (`/v1`, field `contract_version`).
 | GET    | `/api/sessions/{id}/export`       | JWT     | Ekspor (UNLOCKED + Pro)                                           |
 | GET    | `/api/sessions/{id}/references`   | JWT     | Sesi siaran + materi mitra untuk topic sesi (ACL)                 |
 | GET    | `/api/references?topic=`          | JWT     | Sama, berdasarkan topic; dipakai aplikasi ke **layanan integrasi** |
+| GET    | `/api/partners/classes`           | JWT     | Katalog semua kelas video NobarIlmu (layanan integrasi)           |
+| GET    | `/api/partners/classes/{ref}`     | JWT     | Kelas video NobarIlmu + daftar video YouTube (layanan integrasi)  |
+| GET    | `/api/partners/materials/{ref}`   | JWT     | Materi LensAjar satu topik dari hasil scan (layanan integrasi)    |
+| POST   | `/api/partners/scan-image`        | JWT     | Scan foto benda `{image, mime_type}` lewat LensAjar → topik       |
 | GET    | `/api/proof-of-learning`          | JWT     | Riwayat bukti belajar                                             |
 | GET    | `/api/public/v1/qa?topic=`        | API key | Pasangan Q&A per topic (untuk FAQ Materi Belajar)                 |
 | GET    | `/api/public/v1/questions?topic=` | API key | Daftar pertanyaan (pemantik diskusi Siaran Belajar)               |
@@ -253,24 +257,24 @@ docker compose cp core-service:/data/app.db ./backup-$(date +%F).db
 ### Layanan integrasi (Tugas 3, di luar STB)
 
 Integrasi ke kelompok mitra **tidak berjalan di STB**. Image yang sama dijalankan di laptop / server lain dengan
-`SERVICE_MODE=integration`: hanya `GET /api/references?topic=` dan `/api/health` yang dipasang, tanpa database dan AI.
+`SERVICE_MODE=integration`: hanya `GET /api/references?topic=`, `/api/partners/*` dan `/api/health` yang dipasang, tanpa database dan AI.
 Token login dari aplikasi diverifikasi dengan `JWT_SECRET` yang sama dengan STB.
 
 ```bash
-cp .env.integration.example .env.integration   # isi JWT_SECRET (= milik STB) dan key LensAjar
+cp .env.integration.example .env.integration   # isi JWT_SECRET (= milik STB), key LensAjar dan key NobarIlmu
 docker compose -f docker-compose.integration.yml up -d --build
 curl http://localhost:8100/api/health          # "service":"SakitKepala-integration"
 ```
 
 Aplikasi mobile mengarah ke layanan ini lewat `EXPO_PUBLIC_INTEGRATION_URL=http://<IP-laptop>:8100/api`
 (HP dan laptop di jaringan yang sama), atau ke hostname publik terpisah bila dibuatkan tunnel Cloudflare sendiri.
-Bila layanan integrasi mati, blok "Materi terkait" disembunyikan dan alur belajar tetap berjalan.
+Bila layanan integrasi mati, blok "Belajar lebih lanjut" (kelas video NobarIlmu + materi LensAjar) disembunyikan dan alur belajar tetap berjalan.
 
 ## 8. Pengujian
 
-`pytest -q` di `core-service/` menjalankan 32 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
+`pytest -q` di `core-service/` menjalankan 58 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
 kuota Free/Pro dan reset harian, ekspor, endpoint publik (API key, rate limit, tidak membocorkan data internal),
-serta ACL (variasi skema mitra, mitra mati, cache basi).
+serta ACL (variasi skema mitra, NobarIlmu, LensAjar + fallback scan, mitra mati, cache basi).
 
 ## 9. Asumsi dan Keterbatasan
 
@@ -281,8 +285,23 @@ serta ACL (variasi skema mitra, mitra mati, cache basi).
 - **Materi terkait dari LensAjar** (kelompok Dita, `https://imut.stei.site/api`): `GET /content/{topic_slug}` mengembalikan
   ringkasan, poin penting, dan tautan bacaan satu topik. ACL menerjemahkannya menjadi item `materials`
   (`title`, `summary`, `key_points`, `url`). Katalog LensAjar terbatas (mis. `fotosintesis`, `gravitasi`, `gizi-seimbang`,
-  `lingkaran`, `bangun-datar`); topik lain dijawab `404` dan tampil sebagai `empty`, bukan error.
+  `lingkaran`, `bangun-datar`). Bila topik tidak ada (`404`) dan `PARTNER_MATERI_SCAN_PATH=/scan` diisi, topic dikirim ke
+  `POST /scan {"object": topic}` (AI LensAjar, bisa ~10 detik, timeout `PARTNER_SLOW_TIMEOUT`), lalu kandidat topiknya ditampilkan
+  dan kandidat pertama dilengkapi lewat `GET /content/{id}`. Scan gagal = `unavailable`; tidak ada kandidat = `empty`.
   Dikonfigurasi di layanan integrasi (`.env.integration`, lihat bagian 7), bukan di STB.
+- **Kelas video terkait dari NobarIlmu** (kelompok Fariz/Riko, `https://kelompokfarizriko.stei.site/api`, header `X-API-Key`):
+  `GET /classes?q={topic}` (cari di judul), lalu `GET /classes?tag={keyword}` untuk tiap kata kunci topic; hasil digabung tanpa
+  duplikat dan diterjemahkan ke item `live_sessions` (`title`, `description` = "kategori · n video · m menit", `tags`).
+  Katalog NobarIlmu masih kecil (Batik, Sains di Dapur, Siaga Banjir), jadi sebagian besar topik tampil `empty`.
+  Tiap kelas membawa `ref` (slug NobarIlmu); tombol **Lihat video** di Detail Sesi membuka layar Kelas Video
+  (`GET /api/partners/classes/{ref}` → `GET /classes/{slug}` NobarIlmu) dan tiap video dibuka di YouTube.
+  Katalog semua kelas (`GET /api/partners/classes`) bisa dibuka kapan saja dari tab Belajar → **Kelas video**, dan dari
+  Detail Sesi bila tidak ada kelas yang cocok dengan topic.
+  `GET /rooms` dan `GET /videos/{id}/notes` belum dipakai (ruang nobar butuh akun NobarIlmu).
+- **Scan benda (LensAjar)**: tab Belajar → **Scan benda**. Foto dikecilkan ke lebar 768 px di HP, lalu
+  `POST /api/partners/scan-image` meneruskannya ke `POST /scan/image` LensAjar (tidak disimpan; 502/putus koneksi dicoba ulang hingga 3 kali, timeout tidak diulang; kegagalan dicatat di log).
+  Hasilnya topik belajar; **Lihat materi** memanggil `GET /api/partners/materials/{ref}`, **Belajar topik ini** mengisi
+  kolom topik sesi baru. Status: `ok`, `not_recognized` (foto tidak jelas), `unavailable`, `disabled`.
 - **ACL mitra** dimatikan secara default (`/references` menjawab `disabled`).
   Bila mitra mati atau dimatikan, aplikasi menyembunyikan bagian referensi dan checkpoint tetap berjalan normal. Path endpoint mitra (`PARTNER_*_PATH`) harus disesuaikan dengan kontrak mereka di API Registry.
   Aturan STB melarang layanan integrasi (Tugas 3) berjalan di STB, sehingga `acl.py` dijalankan sebagai layanan integrasi
