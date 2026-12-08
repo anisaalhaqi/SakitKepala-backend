@@ -28,6 +28,7 @@ def client(env):
     public_api.limiter.reset()
     acl.reset_clients()
     acl._TRANSPORT = None
+    acl._RETRY_DELAY = 0
     with TestClient(app) as c:
         yield c
 

@@ -52,13 +52,18 @@ class Settings:
     # ACL ke kelompok mitra (opsional)
     partners_enabled: bool
     partner_timeout: float
+    partner_slow_timeout: float  # untuk endpoint mitra yang memanggil AI (mis. LensAjar POST /scan)
     partner_cache_ttl: int
     siaran_base_url: str
     siaran_path: str
     siaran_api_key: str
+    siaran_detail_path: str
+    siaran_list_path: str
     materi_base_url: str
     materi_path: str
     materi_api_key: str
+    materi_scan_path: str
+    materi_scan_image_path: str
 
 
 @lru_cache(maxsize=1)
@@ -92,13 +97,18 @@ def get_settings() -> Settings:
         ai_timeout=float(os.getenv("AI_TIMEOUT", "30")),
         partners_enabled=_bool("PARTNERS_ENABLED", False),
         partner_timeout=float(os.getenv("PARTNER_TIMEOUT", "4")),
+        partner_slow_timeout=float(os.getenv("PARTNER_SLOW_TIMEOUT", "20")),
         partner_cache_ttl=int(os.getenv("PARTNER_CACHE_TTL", "300")),
         siaran_base_url=os.getenv("PARTNER_SIARAN_BASE_URL", ""),
         siaran_path=os.getenv("PARTNER_SIARAN_PATH", "/sessions?topic={topic}"),
         siaran_api_key=os.getenv("PARTNER_SIARAN_API_KEY", ""),
+        siaran_detail_path=os.getenv("PARTNER_SIARAN_DETAIL_PATH", "/classes/{ref}"),
+        siaran_list_path=os.getenv("PARTNER_SIARAN_LIST_PATH", "/classes"),
         materi_base_url=os.getenv("PARTNER_MATERI_BASE_URL", ""),
         materi_path=os.getenv("PARTNER_MATERI_PATH", "/materials?topic={topic}"),
         materi_api_key=os.getenv("PARTNER_MATERI_API_KEY", ""),
+        materi_scan_path=os.getenv("PARTNER_MATERI_SCAN_PATH", ""),
+        materi_scan_image_path=os.getenv("PARTNER_MATERI_SCAN_IMAGE_PATH", "/scan/image"),
     )
     if provider == "http" and not (s.ai_api_url and s.ai_api_key and s.ai_model):
         raise RuntimeError("AI_PROVIDER=http membutuhkan AI_API_URL, AI_API_KEY, dan AI_MODEL")

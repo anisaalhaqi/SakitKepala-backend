@@ -1,4 +1,6 @@
 """Open Host Service (endpoint publik mitra) dan Anti-Corruption Layer (API mitra)."""
+import json
+
 import httpx
 
 from app import acl
@@ -193,3 +195,354 @@ def test_references_lensajar_content_by_topic_slug(client, env):
     assert client.get(f"/api/sessions/{other}/references", headers=h).json()["materials"] == {"status": "empty", "items": []}
     assert ("/api/content/fotosintesis", "lensajar-demo-key") in seen
     assert ("/api/content/rekursi-lanjut", "lensajar-demo-key") in seen
+
+
+NOBAR_CLASSES = {
+    "data": [
+        {
+            "id": 3,
+            "slug": "siaga-banjir",
+            "title": "Siaga Banjir",
+            "category": "Lingkungan",
+            "tags": ["banjir", "bencana", "mitigasi"],
+            "videoCount": 3,
+            "totalDurationSec": 580,
+            "thumbnailUrl": "https://i.ytimg.com/vi/x/hqdefault.jpg",
+        }
+    ]
+}
+
+
+def test_translate_nobarilmu_class_builds_description():
+    assert acl.translate_live_sessions(NOBAR_CLASSES) == [
+        {
+            "title": "Siaga Banjir",
+            "description": "Lingkungan · 3 video · 10 menit",
+            "tags": ["banjir", "bencana", "mitigasi"],
+            "ref": "siaga-banjir",
+        }
+    ]
+
+
+def test_topic_keywords():
+    assert acl.topic_keywords("Mitigasi Bencana Banjir") == ["mitigasi", "bencana", "banjir"]
+    assert acl.topic_keywords("Cara kerja dari AI") == ["kerja"]
+
+
+def _configure(env, handler, **values):
+    from app.config import get_settings
+
+    env.setenv("PARTNERS_ENABLED", "true")
+    for key, value in values.items():
+        env.setenv(key, value)
+    get_settings.cache_clear()
+    acl.reset_clients()
+    acl._TRANSPORT = httpx.MockTransport(handler)
+
+
+def test_references_nobarilmu_search_by_title_then_keyword_tags(client, env):
+    h = signup(client, "nobar@x.id")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("X-API-Key")))
+        if request.url.params.get("tag") == "banjir":
+            return httpx.Response(200, json=NOBAR_CLASSES)
+        return httpx.Response(200, json={"data": []})
+
+    _configure(
+        env,
+        handler,
+        PARTNER_SIARAN_BASE_URL="https://nobar.test/api",
+        PARTNER_SIARAN_PATH="/classes?q={topic}|/classes?tag={keyword}",
+        PARTNER_SIARAN_API_KEY="nbi_test",
+    )
+    body = client.get("/api/references", params={"topic": "Mitigasi Banjir"}, headers=h).json()
+    assert body["live_sessions"]["status"] == "ok"
+    assert [i["title"] for i in body["live_sessions"]["items"]] == ["Siaga Banjir"]  # tidak duplikat
+    urls = [u for u, _ in seen]
+    assert urls == [
+        "https://nobar.test/api/classes?q=Mitigasi%20Banjir",
+        "https://nobar.test/api/classes?tag=mitigasi",
+        "https://nobar.test/api/classes?tag=banjir",
+    ]
+    assert all(key == "nbi_test" for _, key in seen)
+
+
+def test_references_nobarilmu_down_stops_early(client, env):
+    h = signup(client, "nobar2@x.id")
+    calls = []
+
+    def handler(request):
+        calls.append(request.url)
+        raise httpx.ConnectError("mati")
+
+    _configure(
+        env,
+        handler,
+        PARTNER_SIARAN_BASE_URL="https://nobar.test/api",
+        PARTNER_SIARAN_PATH="/classes?q={topic}|/classes?tag={keyword}",
+    )
+    body = client.get("/api/references", params={"topic": "Mitigasi Banjir"}, headers=h).json()
+    assert body["live_sessions"] == {"status": "unavailable", "items": []}
+    assert len(calls) == 1  # tidak menunggu timeout berulang
+
+
+LENSAJAR_SCAN = {
+    "object": "Gaya Gravitasi",
+    "candidate_topics": [
+        {"id": "ai-gaya-gravitasi-buah-jatuh", "topic": "Mengapa Buah Jatuh", "reason": "Bumi menarik benda."},
+        {"id": "ai-gaya-gravitasi-massa", "topic": "Berat dan Massa", "reason": "Berat bergantung gravitasi."},
+    ],
+}
+
+
+def _lensajar_env(env, handler):
+    _configure(
+        env,
+        handler,
+        PARTNER_MATERI_BASE_URL="https://lens.test/api",
+        PARTNER_MATERI_PATH="/content/{topic_slug}",
+        PARTNER_MATERI_SCAN_PATH="/scan",
+        PARTNER_MATERI_API_KEY="lensajar-demo-key",
+    )
+
+
+def test_references_lensajar_scan_fallback_for_unknown_slug(client, env):
+    h = signup(client, "scan@x.id")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.method == "POST" and request.url.path == "/api/scan":
+            assert request.read() == b'{"object":"Gaya Gravitasi"}'
+            return httpx.Response(200, json=LENSAJAR_SCAN)
+        if request.url.path == "/api/content/ai-gaya-gravitasi-buah-jatuh":
+            return httpx.Response(200, json={"title": "Mengapa Buah Jatuh", "summary": "Lengkap", "keyPoints": ["A"]})
+        return httpx.Response(404, json={"error": "Konten belum tersedia"})
+
+    _lensajar_env(env, handler)
+    mats = client.get("/api/references", params={"topic": "Gaya Gravitasi"}, headers=h).json()["materials"]
+    assert mats["status"] == "ok"
+    assert mats["items"] == [
+        {"title": "Mengapa Buah Jatuh", "url": "", "summary": "Lengkap", "key_points": ["A"]},
+        {"title": "Berat dan Massa", "url": "", "summary": "Berat bergantung gravitasi.", "key_points": []},
+    ]
+    assert seen == [
+        ("GET", "/api/content/gaya-gravitasi"),
+        ("POST", "/api/scan"),
+        ("GET", "/api/content/ai-gaya-gravitasi-buah-jatuh"),
+    ]
+
+
+def test_references_lensajar_direct_hit_skips_scan(client, env):
+    h = signup(client, "scan2@x.id")
+    seen = []
+
+    def handler(request):
+        seen.append(request.method)
+        return httpx.Response(200, json=LENSAJAR_FOTOSINTESIS)
+
+    _lensajar_env(env, handler)
+    mats = client.get("/api/references", params={"topic": "Fotosintesis"}, headers=h).json()["materials"]
+    assert mats["status"] == "ok" and seen == ["GET"]
+
+
+def test_references_lensajar_scan_error_is_unavailable_and_enrich_error_is_ignored(client, env):
+    h = signup(client, "scan3@x.id")
+    state = {"scan": 500}
+
+    def handler(request):
+        if request.method == "POST":
+            if state["scan"] == 500:
+                return httpx.Response(500, json={"error": "Unexpected token"})
+            return httpx.Response(200, json=LENSAJAR_SCAN)
+        if "ai-" in request.url.path:
+            raise httpx.ReadTimeout("lama")
+        return httpx.Response(404)
+
+    _lensajar_env(env, handler)
+    env.setenv("PARTNER_CACHE_TTL", "0")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    acl.reset_clients()
+    first = client.get("/api/references", params={"topic": "Gaya Gravitasi"}, headers=h).json()["materials"]
+    assert first == {"status": "unavailable", "items": []}
+    state["scan"] = 200
+    second = client.get("/api/references", params={"topic": "Gaya Gravitasi"}, headers=h).json()["materials"]
+    assert second["status"] == "ok" and second["items"][0]["summary"] == "Bumi menarik benda."
+
+
+NOBAR_DETAIL = {
+    "data": {
+        "slug": "siaga-banjir",
+        "title": "Siaga Banjir",
+        "description": "Penyebab banjir dan apa yang dilakukan.",
+        "category": "Lingkungan",
+        "tags": ["banjir"],
+        "videoCount": 2,
+        "totalDurationSec": 354,
+        "videos": [
+            {"youtubeId": "sJsC6zQCfNI", "title": "Edukasi Bencana: Banjir", "durationSec": 122, "status": "disetujui",
+             "thumbnailUrl": "https://i.ytimg.com/vi/sJsC6zQCfNI/hqdefault.jpg"},
+            {"youtubeId": "bukan id valid!", "title": "Dibuang"},
+            {"youtubeId": "AAAAAAAAAAA", "title": "Masih menunggu kurator", "status": "menunggu"},
+            {"youtubeId": "1B0agZyoPc0", "title": "Sahabat Siaga", "durationSec": 232, "thumbnailUrl": "javascript:x"},
+        ],
+    }
+}
+
+
+def test_translate_live_sessions_keeps_safe_ref_only():
+    items = acl.translate_live_sessions({"data": [{"title": "A", "slug": "siaga-banjir"}, {"title": "B", "slug": "../x"}]})
+    assert items[0]["ref"] == "siaga-banjir" and "ref" not in items[1]
+
+
+def test_partner_class_detail_lists_playable_videos(client, env):
+    h = signup(client, "kelas@x.id")
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.path, request.headers.get("X-API-Key")))
+        if request.url.path == "/api/classes/siaga-banjir":
+            return httpx.Response(200, json=NOBAR_DETAIL)
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+
+    _configure(env, handler, PARTNER_SIARAN_BASE_URL="https://nobar.test/api", PARTNER_SIARAN_API_KEY="nbi_test")
+    body = client.get("/api/partners/classes/siaga-banjir", headers=h).json()
+    assert body["status"] == "ok"
+    assert body["detail"]["summary"] == "Lingkungan · 2 video · 6 menit"
+    assert body["detail"]["videos"] == [
+        {"title": "Edukasi Bencana: Banjir", "duration_sec": 122,
+         "thumbnail_url": "https://i.ytimg.com/vi/sJsC6zQCfNI/hqdefault.jpg",
+         "watch_url": "https://www.youtube.com/watch?v=sJsC6zQCfNI"},
+        {"title": "Sahabat Siaga", "duration_sec": 232, "thumbnail_url": "",
+         "watch_url": "https://www.youtube.com/watch?v=1B0agZyoPc0"},
+    ]
+    client.get("/api/partners/classes/siaga-banjir", headers=h)  # dari cache
+    assert calls == [("/api/classes/siaga-banjir", "nbi_test")]
+    assert client.get("/api/partners/classes/tidak-ada", headers=h).json() == {"status": "not_found", "detail": None}
+    assert client.get("/api/partners/classes/siaga-banjir").status_code == 401  # wajib login
+
+
+def test_partner_class_disabled_and_down(client, env):
+    h = signup(client, "kelas2@x.id")
+    assert client.get("/api/partners/classes/a", headers=h).json()["status"] == "disabled"
+
+    def handler(request):
+        raise httpx.ConnectError("mati")
+
+    _configure(env, handler, PARTNER_SIARAN_BASE_URL="https://nobar.test/api")
+    assert client.get("/api/partners/classes/a", headers=h).json() == {"status": "unavailable", "detail": None}
+
+
+LENS_SCAN_IMAGE = {
+    "object": "Daun",
+    "detected": {"id": "daun", "name": "Daun", "emoji": "🍃"},
+    "confidence": 0.9,
+    "candidate_topics": [
+        {"id": "fotosintesis", "topic": "Fotosintesis", "subject": "Biologi", "level": "SD", "minutes": 6,
+         "reason": "Materi inti"},
+        {"id": "../rusak", "topic": "Dibuang"},
+    ],
+}
+
+FAKE_IMAGE = "A" * 200
+
+
+def test_partner_scan_image_forwards_photo_and_translates(client, env):
+    h = signup(client, "foto@x.id")
+    sent = {}
+
+    def handler(request):
+        sent["path"], sent["body"] = request.url.path, json.loads(request.read())
+        sent["key"] = request.headers.get("X-API-Key")
+        return httpx.Response(200, json=LENS_SCAN_IMAGE)
+
+    _lensajar_env(env, handler)
+    body = client.post("/api/partners/scan-image", json={"image": FAKE_IMAGE}, headers=h).json()
+    assert sent == {"path": "/api/scan/image", "body": {"image": FAKE_IMAGE, "mimeType": "image/jpeg"}, "key": "lensajar-demo-key"}
+    assert body == {
+        "status": "ok",
+        "object": {"name": "Daun", "emoji": "🍃"},
+        "topics": [{"ref": "fotosintesis", "title": "Fotosintesis", "subject": "Biologi", "level": "SD",
+                    "minutes": 6, "reason": "Materi inti"}],
+    }
+
+
+def test_partner_scan_image_unclear_photo_and_partner_errors(client, env):
+    h = signup(client, "foto2@x.id")
+    state = {"code": 422, "calls": 0}
+
+    def handler(request):
+        state["calls"] += 1
+        return httpx.Response(state["code"], json={"error": "x"})
+
+    _lensajar_env(env, handler)
+    post = lambda: client.post("/api/partners/scan-image", json={"image": FAKE_IMAGE}, headers=h).json()["status"]  # noqa: E731
+    assert post() == "not_recognized"
+    acl._RETRY_DELAY = 0
+    state["code"], state["calls"] = 503, 0
+    assert post() == "unavailable" and state["calls"] == 3  # 502/503 sesaat dicoba ulang
+    assert client.post("/api/partners/scan-image", json={"image": "pendek"}, headers=h).status_code == 422
+    assert client.post("/api/partners/scan-image", json={"image": FAKE_IMAGE, "mime_type": "image/gif"}, headers=h).status_code == 422
+
+
+def test_partner_material_by_ref(client, env):
+    h = signup(client, "materi@x.id")
+
+    def handler(request):
+        if request.url.path == "/api/content/fotosintesis":
+            return httpx.Response(200, json={**LENSAJAR_FOTOSINTESIS, "activity": "Tutup daun dengan foil."})
+        return httpx.Response(404)
+
+    _lensajar_env(env, handler)
+    body = client.get("/api/partners/materials/fotosintesis", headers=h).json()
+    assert body["status"] == "ok"
+    assert body["material"]["key_points"][0].startswith("Klorofil") and body["material"]["activity"] == "Tutup daun dengan foil."
+    assert client.get("/api/partners/materials/tidak-ada", headers=h).json()["status"] == "not_found"
+
+
+def test_partner_scan_image_recovers_from_transient_502(client, env):
+    h = signup(client, "foto3@x.id")
+    acl._RETRY_DELAY = 0
+    replies = [httpx.Response(502), "connect", httpx.Response(200, json=LENS_SCAN_IMAGE)]
+
+    def handler(request):
+        reply = replies.pop(0)
+        if reply == "connect":
+            raise httpx.ConnectError("putus")
+        return reply
+
+    _lensajar_env(env, handler)
+    body = client.post("/api/partners/scan-image", json={"image": FAKE_IMAGE}, headers=h).json()
+    assert body["status"] == "ok" and body["object"]["name"] == "Daun" and replies == []
+
+
+def test_partner_scan_image_timeout_is_not_retried(client, env):
+    h = signup(client, "foto4@x.id")
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        raise httpx.ReadTimeout("lama")
+
+    _lensajar_env(env, handler)
+    assert client.post("/api/partners/scan-image", json={"image": FAKE_IMAGE}, headers=h).json()["status"] == "unavailable"
+    assert len(calls) == 1
+
+
+def test_partner_class_catalog(client, env):
+    h = signup(client, "katalog@x.id")
+    assert client.get("/api/partners/classes", headers=h).json() == {"status": "disabled", "items": []}
+    many = {"data": [{"title": f"Kelas {i}", "slug": f"kelas-{i}", "category": "Sains"} for i in range(8)]}
+
+    def handler(request):
+        assert request.url.path == "/api/classes" and not request.url.query
+        return httpx.Response(200, json=many)
+
+    _configure(env, handler, PARTNER_SIARAN_BASE_URL="https://nobar.test/api")
+    body = client.get("/api/partners/classes", headers=h).json()
+    assert body["status"] == "ok" and len(body["items"]) == 8  # katalog tidak dibatasi 5
+    assert body["items"][0] == {"title": "Kelas 0", "description": "Sains", "tags": [], "ref": "kelas-0"}
