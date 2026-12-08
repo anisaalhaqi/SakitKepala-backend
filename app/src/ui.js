@@ -34,6 +34,7 @@ export {
   StatusPill,
 } from './components/feedback';
 export { TabBar } from './components/TabBar';
+export { BackBar } from './components/BackBar';
 
 // Backend mengirim tier huruf kecil ("free", "pro").
 export function tierLabel(tier) {

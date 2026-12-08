@@ -126,3 +126,29 @@ test('401 dari layanan integrasi tidak membuat pengguna logout', async () => {
   expect(onUnauthorized).not.toHaveBeenCalled();
   Api.setUnauthorizedHandler(null);
 });
+
+test('scanImage mengirim foto ke layanan integrasi dan meneruskan hasilnya', async () => {
+  Api.setToken('abc');
+  const body = { status: 'ok', object: { name: 'Daun', emoji: '🍃' }, topics: [{ ref: 'fotosintesis', title: 'Fotosintesis' }] };
+  fetch.mockResolvedValue(jsonResponse(200, body));
+  const res = await Api.scanImage('QUJD', 'image/jpeg');
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe(`${Api.INTEGRATION_URL}/partners/scan-image`);
+  expect(init.method).toBe('POST');
+  expect(JSON.parse(init.body)).toEqual({ image: 'QUJD', mime_type: 'image/jpeg' });
+  expect(res).toEqual(body);
+});
+
+test('aksi mitra tidak melempar error dan tidak logout saat layanan integrasi bermasalah', async () => {
+  const onUnauthorized = jest.fn();
+  Api.setUnauthorizedHandler(onUnauthorized);
+  Api.setToken('abc');
+  fetch.mockResolvedValueOnce(jsonResponse(401, { detail: 'Token tidak valid' }));
+  expect((await Api.getPartnerClass('siaga-banjir')).status).toBe('unavailable');
+  fetch.mockRejectedValueOnce(new TypeError('Network request failed'));
+  expect(await Api.getPartnerMaterial('fotosintesis')).toMatchObject({ status: 'unavailable', code: 'NETWORK' });
+  fetch.mockResolvedValueOnce(jsonResponse(200, { status: 'not_found', detail: null }));
+  expect((await Api.getPartnerClass('a b')).status).toBe('not_found');
+  expect(fetch.mock.calls[2][0]).toBe(`${Api.INTEGRATION_URL}/partners/classes/a%20b`);
+  expect(onUnauthorized).not.toHaveBeenCalled();
+});

@@ -165,18 +165,20 @@ function PartnerBlock({ title, source, icon, block, render }) {
   );
 }
 
-function References({ refs }) {
+function References({ refs, onOpenClass, onOpenCatalog }) {
   if (!refs) return null;
   const { liveSessions, materials } = refs;
   const visible = [liveSessions, materials].some((b) => (b.status === 'ok' || b.status === 'stale') && b.items.length);
-  if (!visible) return null;
+  // NobarIlmu aktif tapi tidak ada kelas yang cocok dengan topic: tetap beri jalan ke katalognya.
+  const noMatchingClass = liveSessions.status === 'empty' || (liveSessions.status === 'ok' && !liveSessions.items.length);
+  if (!visible && !noMatchingClass) return null;
   return (
     <View style={styles.section}>
       <SectionHeader title="Belajar lebih lanjut" icon="compass" />
       <PartnerBlock
-        title="Sesi siaran terkait"
-        source="Sistem Siaran Belajar"
-        icon="radio"
+        title="Kelas video terkait"
+        source="NobarIlmu"
+        icon="play-circle"
         block={liveSessions}
         render={(item) => (
           <>
@@ -189,9 +191,40 @@ function References({ refs }) {
                 ))}
               </View>
             ) : null}
+            {item.ref ? (
+              <Button
+                title="Lihat video"
+                icon="play-circle"
+                variant="ghost"
+                size="sm"
+                style={styles.linkButton}
+                onPress={() => onOpenClass(item)}
+                accessibilityHint="Membuka daftar video kelas ini dari NobarIlmu"
+              />
+            ) : null}
           </>
         )}
       />
+      {noMatchingClass ? (
+        <Card compact>
+          <View style={styles.partnerTitleRow}>
+            <Feather name="play-circle" size={16} color={colors.accent} />
+            <View style={styles.flex}>
+              <Text style={type.heading}>Kelas video</Text>
+              <Mono>NobarIlmu</Mono>
+            </View>
+          </View>
+          <Body muted small>Belum ada kelas video yang cocok dengan topik ini. Lihat semua kelas yang tersedia.</Body>
+          <Button
+            title="Jelajahi kelas video"
+            icon="play-circle"
+            variant="ghost"
+            size="sm"
+            style={styles.linkButton}
+            onPress={onOpenCatalog}
+          />
+        </Card>
+      ) : null}
       <PartnerBlock
         title="Materi terkait"
         source="LensAjar"
@@ -509,7 +542,11 @@ export default function DetailSesiScreen({ navigation, route }) {
       )}
 
       {/* 4. Referensi terkait (opsional) */}
-      <References refs={refs} />
+      <References
+        refs={refs}
+        onOpenClass={(item) => navigation.navigate('KelasVideo', { classRef: item.ref, title: item.title })}
+        onOpenCatalog={() => navigation.navigate('KatalogVideo')}
+      />
 
       <Mono style={styles.meta}>Dibuat {formatDate(session.created_at)}</Mono>
     </Screen>

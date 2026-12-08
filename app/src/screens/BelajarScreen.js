@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Api from '../ApiService';
@@ -7,6 +7,7 @@ import { validateSessionForm, LIMITS } from '../validation';
 import {
   Badge,
   Banner,
+  BackBar as _unused,
   Body,
   Button,
   Card,
@@ -73,7 +74,7 @@ function QuotaCard({ quota, failed, onRetry, exhausted }) {
   );
 }
 
-export default function BelajarScreen({ navigation }) {
+export default function BelajarScreen({ navigation, route }) {
   const { user } = useAuth();
   const [topic, setTopic] = useState('');
   const [question, setQuestion] = useState('');
@@ -96,6 +97,16 @@ export default function BelajarScreen({ navigation }) {
   }, []);
 
   useFocusEffect(loadQuota);
+
+  // Topik dari hasil scan LensAjar: isi kolom topik, pengguna tinggal menulis pertanyaan.
+  const prefillTopic = route?.params?.prefillTopic;
+  useEffect(() => {
+    if (!prefillTopic) return;
+    setTopic(prefillTopic.slice(0, LIMITS.topic.max));
+    setErrors({});
+    navigation.setParams({ prefillTopic: undefined });
+    setTimeout(() => questionRef.current?.focus(), 350);
+  }, [prefillTopic, navigation]);
 
   const quotaEmpty = quota && quota.limit != null && quota.remaining === 0;
   const quotaError = error?.code === 'QUOTA_EXCEEDED';
@@ -156,6 +167,24 @@ export default function BelajarScreen({ navigation }) {
       <FadeIn index={2}>
         <Card>
           <SectionHeader title="Sesi baru" icon="plus-square" />
+          <View style={styles.partnerRow}>
+            <Button
+              title="Scan benda"
+              icon="camera"
+              variant="secondary"
+              size="sm"
+              onPress={() => navigation.navigate('Scan')}
+              accessibilityHint="Membuka scan benda LensAjar untuk mencari topik belajar"
+            />
+            <Button
+              title="Kelas video"
+              icon="play-circle"
+              variant="secondary"
+              size="sm"
+              onPress={() => navigation.navigate('KatalogVideo')}
+              accessibilityHint="Membuka daftar kelas video NobarIlmu"
+            />
+          </View>
           <TextField
             label="Topik"
             value={topic}
@@ -210,4 +239,5 @@ const styles = StyleSheet.create({
   quotaSkeleton: { gap: space.xs },
   quotaFailed: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   pending: { gap: space.xxs },
+  partnerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
 });

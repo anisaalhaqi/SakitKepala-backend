@@ -30,7 +30,14 @@
           "backgroundColor": "#000000"
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "PahamIn membuka foto untuk mengenali benda dan mencarikan topik belajar.",
+          "cameraPermission": "PahamIn memakai kamera untuk memotret benda dan mencarikan topik belajar."
+        }
+      ]
     ],
     "scheme": "sakitkepala"
   }

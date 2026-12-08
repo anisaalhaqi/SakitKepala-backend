@@ -21,6 +21,9 @@ import BelajarScreen from './src/screens/BelajarScreen';
 import DetailSesiScreen from './src/screens/DetailSesiScreen';
 import RiwayatScreen from './src/screens/RiwayatScreen';
 import AkunScreen from './src/screens/AkunScreen';
+import KelasVideoScreen from './src/screens/KelasVideoScreen';
+import KatalogVideoScreen from './src/screens/KatalogVideoScreen';
+import ScanScreen from './src/screens/ScanScreen';
 
 // Splash native ditahan sampai font siap, agar teks tidak berkedip dari font sistem ke Inter.
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -74,6 +77,9 @@ function RootNavigator() {
         <>
           <Stack.Screen name="Utama" component={MainTabs} />
           <Stack.Screen name="DetailSesi" component={DetailSesiScreen} options={{ title: 'Detail Sesi' }} />
+          <Stack.Screen name="KatalogVideo" component={KatalogVideoScreen} options={{ title: 'Kelas Video' }} />
+          <Stack.Screen name="KelasVideo" component={KelasVideoScreen} options={{ title: 'Kelas Video' }} />
+          <Stack.Screen name="Scan" component={ScanScreen} options={{ title: 'Scan Benda' }} />
         </>
       ) : (
         <>

@@ -1,6 +1,6 @@
 // Semua komunikasi HTTP aplikasi lewat berkas ini.
 // - Microservice sendiri: EXPO_PUBLIC_API_URL (sudah termasuk /api).
-// - Data kelompok mitra (Sistem Siaran Belajar & Sistem Materi Belajar): lewat layanan integrasi
+// - Data kelompok mitra (kelas video NobarIlmu & materi LensAjar): lewat layanan integrasi
 //   (Anti-Corruption Layer) di EXPO_PUBLIC_INTEGRATION_URL; default = URL microservice.
 // Setiap kegagalan diubah menjadi ApiError { status, code, message, fields } yang siap ditampilkan.
 
@@ -13,6 +13,8 @@ export const INTEGRATION_URL = trimSlash(process.env.EXPO_PUBLIC_INTEGRATION_URL
 // respons yang sebenarnya hampir selesai.
 export const TIMEOUT_DEFAULT_MS = 15000;
 export const TIMEOUT_AI_MS = 45000;
+// Layanan integrasi bisa memanggil AI mitra (LensAjar POST /scan) bila topik tidak ada di katalognya.
+export const TIMEOUT_REFERENCES_MS = 50000;
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = null, fields = {} } = {}) {
@@ -172,7 +174,7 @@ function normalizeBlock(block) {
   return { status, items };
 }
 
-// Sesi siaran dan materi mitra (LensAjar) untuk topic sesi, dari layanan integrasi (di luar STB).
+// Kelas video (NobarIlmu) dan materi (LensAjar) untuk topic sesi, dari layanan integrasi (di luar STB).
 // Tidak pernah melempar error: mitra yang mati tidak boleh menghentikan alur belajar,
 // dan 401 dari layanan integrasi tidak boleh membuat pengguna ter-logout.
 export async function getReferences(topic) {
@@ -180,6 +182,7 @@ export async function getReferences(topic) {
     const data = await request(`/references?topic=${encodeURIComponent(topic)}`, {
       baseUrl: INTEGRATION_URL,
       logoutOn401: false,
+      timeout: TIMEOUT_REFERENCES_MS,
     });
     return {
       topic: data?.topic || '',
@@ -191,3 +194,41 @@ export async function getReferences(topic) {
     return { topic: '', liveSessions: down, materials: { ...down } };
   }
 }
+
+// ------------------------------------------------------------------ aksi mitra (layanan integrasi)
+// Semua menjawab { status, ... } dan tidak pernah melempar: mitra mati ditampilkan sebagai status,
+// dan 401 dari layanan integrasi tidak membuat pengguna ter-logout.
+
+const PARTNER_UNAVAILABLE = { status: 'unavailable' };
+// Pengenalan foto di LensAjar memakai AI (Gemini): beri waktu lebih lama.
+export const TIMEOUT_SCAN_MS = 60000;
+
+async function partnerRequest(path, options = {}) {
+  try {
+    const data = await request(path, { baseUrl: INTEGRATION_URL, logoutOn401: false, ...options });
+    return data && typeof data.status === 'string' ? data : PARTNER_UNAVAILABLE;
+  } catch (err) {
+    return { ...PARTNER_UNAVAILABLE, code: err.code || null };
+  }
+}
+
+// Katalog semua kelas video NobarIlmu: { status, items[{ title, description, tags, ref }] }
+export async function getPartnerClasses() {
+  const r = await partnerRequest('/partners/classes');
+  return { ...r, items: Array.isArray(r.items) ? r.items : [] };
+}
+
+// Kelas video NobarIlmu: { status, detail: { title, description, summary, tags, videos[{ title, duration_sec, thumbnail_url, watch_url }] } }
+export const getPartnerClass = (ref) => partnerRequest(`/partners/classes/${encodeURIComponent(ref)}`);
+
+// Materi LensAjar satu topik: { status, material: { title, summary, key_points, url, activity } }
+export const getPartnerMaterial = (ref) =>
+  partnerRequest(`/partners/materials/${encodeURIComponent(ref)}`, { timeout: TIMEOUT_REFERENCES_MS });
+
+// Scan foto benda: { status: ok | not_recognized | unavailable | disabled, object: { name, emoji }, topics[] }
+export const scanImage = (base64, mimeType = 'image/jpeg') =>
+  partnerRequest('/partners/scan-image', {
+    method: 'POST',
+    body: { image: base64, mime_type: mimeType },
+    timeout: TIMEOUT_SCAN_MS,
+  });
