@@ -26,15 +26,17 @@ export default function LoginScreen({ navigation, route }) {
   const { login, notice, clearNotice } = useAuth();
   const [email, setEmail] = useState(route.params?.email || '');
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState(null);
   const [loading, setLoading] = useState(false);
   const passwordRef = useRef(null);
+  const confirmRef = useRef(null);
   const info = !isRegister ? route.params?.message : null;
 
   const submit = async () => {
     if (loading) return;
-    const found = validateCredentials({ email, password });
+    const found = validateCredentials({ email, password, confirmPassword: isRegister ? confirm : undefined });
     setErrors(found);
     setServerError(null);
     if (Object.keys(found).length) return;
@@ -99,14 +101,31 @@ export default function LoginScreen({ navigation, route }) {
             value={password}
             onChangeText={setPassword}
             error={errors.password}
-            secureTextEntry
+            secureToggle
             autoCapitalize="none"
             autoComplete={isRegister ? 'new-password' : 'current-password'}
             textContentType={isRegister ? 'newPassword' : 'password'}
             placeholder={`${LIMITS.password.min}–${LIMITS.password.max} karakter`}
-            returnKeyType="go"
-            onSubmitEditing={submit}
+            returnKeyType={isRegister ? 'next' : 'go'}
+            submitBehavior={isRegister ? 'submit' : undefined}
+            onSubmitEditing={isRegister ? () => confirmRef.current?.focus() : submit}
           />
+          {isRegister ? (
+            <TextField
+              inputRef={confirmRef}
+              label="Ulangi kata sandi"
+              value={confirm}
+              onChangeText={setConfirm}
+              error={errors.confirmPassword}
+              secureToggle
+              autoCapitalize="none"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              placeholder="Tulis ulang kata sandi"
+              returnKeyType="go"
+              onSubmitEditing={submit}
+            />
+          ) : null}
           <Button title={isRegister ? 'Daftar' : 'Masuk'} onPress={submit} loading={loading} />
         </Card>
       </FadeIn>

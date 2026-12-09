@@ -87,9 +87,11 @@ export function TextField({
   inputRef,
   onFocus,
   onBlur,
+  secureToggle = false, // tampilkan tombol lihat/sembunyikan isi (untuk kata sandi)
   ...rest
 }) {
   const [focused, setFocused] = useState(false);
+  const [hidden, setHidden] = useState(true);
   const over = max ? value.length > max : false;
 
   return (
@@ -105,6 +107,7 @@ export function TextField({
           </Text>
         ) : null}
       </View>
+      <View>
       <TextInput
         ref={inputRef}
         value={value}
@@ -129,12 +132,25 @@ export function TextField({
           focused && styles.inputFocused,
           error && styles.inputError,
           !editable && styles.inputDisabled,
+          secureToggle && styles.inputWithToggle,
         ]}
         accessibilityLabel={label}
         accessibilityHint={error || helper}
         accessibilityState={{ disabled: !editable }}
         {...rest}
+        secureTextEntry={secureToggle ? hidden : rest.secureTextEntry}
       />
+      {secureToggle ? (
+        <PressableScale
+          onPress={() => setHidden((h) => !h)}
+          accessibilityRole="button"
+          accessibilityLabel={hidden ? `Tampilkan ${label.toLowerCase()}` : `Sembunyikan ${label.toLowerCase()}`}
+          style={styles.toggle}
+        >
+          <Feather name={hidden ? 'eye' : 'eye-off'} size={20} color={colors.textSecondary} />
+        </PressableScale>
+      ) : null}
+      </View>
       {error ? (
         <View style={styles.message} accessibilityLiveRegion="polite">
           <Feather name="alert-circle" size={14} color={colors.danger} style={styles.messageIcon} />
@@ -181,6 +197,16 @@ const styles = StyleSheet.create({
   },
   inputMultiline: { minHeight: 132, textAlignVertical: 'top', lineHeight: 24, paddingTop: 14 },
   inputFocused: { borderColor: colors.borderFocus, backgroundColor: colors.surfaceRaised },
+  inputWithToggle: { paddingRight: sizes.touch },
+  toggle: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: sizes.touch,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   inputError: { borderColor: colors.danger },
   inputDisabled: { opacity: 0.5 },
   message: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },

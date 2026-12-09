@@ -24,3 +24,11 @@ test('intisari dihitung setelah spasi di tepi dibuang', () => {
   expect(validateSummary('x'.repeat(30))).toEqual({});
   expect(validateSummary('x'.repeat(2001)).summary).toMatch(/maksimal 2000/);
 });
+
+test('daftar: ulangi kata sandi wajib diisi dan harus sama', () => {
+  const base = { email: 'a@b.co', password: '12345678' };
+  expect(validateCredentials({ ...base, confirmPassword: '' }).confirmPassword).toMatch(/Ulangi/);
+  expect(validateCredentials({ ...base, confirmPassword: '12345679' }).confirmPassword).toMatch(/tidak sama/);
+  expect(validateCredentials({ ...base, confirmPassword: '12345678' })).toEqual({});
+  expect(validateCredentials(base)).toEqual({}); // masuk: tidak ada konfirmasi
+});

@@ -18,11 +18,20 @@ const lengthError = (value, { min, max }, label) => {
 
 const clean = (errors) => Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 
-export function validateCredentials({ email = '', password = '' }) {
+export function validateCredentials({ email = '', password = '', confirmPassword } = {}) {
   const e = email.trim();
   return clean({
     email: !e ? 'Email wajib diisi.' : EMAIL_RE.test(e) && e.length <= 254 ? null : 'Format email tidak valid.',
     password: lengthError(password, LIMITS.password, 'Kata sandi'),
+    // hanya diperiksa saat daftar (confirmPassword diberikan)
+    confirmPassword:
+      confirmPassword === undefined
+        ? null
+        : !confirmPassword
+          ? 'Ulangi kata sandi.'
+          : confirmPassword !== password
+            ? 'Kata sandi tidak sama.'
+            : null,
   });
 }
 
