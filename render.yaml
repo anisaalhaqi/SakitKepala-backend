@@ -1,0 +1,48 @@
+# Layanan integrasi (Tugas 3) di Render: di luar STB, https publik untuk APK release.
+# Image sama dengan microservice, tetapi SERVICE_MODE=integration: hanya /api/references, /api/partners/* dan
+# /api/health, tanpa database dan tanpa AI. Rahasia (sync: false) diisi di dashboard Render, tidak di-commit.
+services:
+  - type: web
+    name: sakitkepala-integrasi
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./core-service/Dockerfile
+    dockerContext: ./core-service
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: SERVICE_MODE
+        value: integration
+      - key: AI_PROVIDER
+        value: mock # tidak dipakai di mode integrasi
+      - key: PORT
+        value: "8000" # Dockerfile menjalankan uvicorn di 8000
+      # WAJIB sama persis dengan JWT_SECRET di .env STB, agar token login dari aplikasi diterima.
+      - key: JWT_SECRET
+        sync: false
+      - key: PARTNERS_ENABLED
+        value: "true"
+      # LensAjar (kelompok Dita): materi + scan
+      - key: PARTNER_MATERI_BASE_URL
+        value: https://imut.stei.site/api
+      - key: PARTNER_MATERI_PATH
+        value: /content/{topic_slug}
+      - key: PARTNER_MATERI_SCAN_PATH
+        value: /scan
+      - key: PARTNER_MATERI_API_KEY
+        sync: false
+      # NobarIlmu (kelompok Fariz/Riko): kelas video
+      - key: PARTNER_SIARAN_BASE_URL
+        value: https://kelompokfarizriko.stei.site/api
+      - key: PARTNER_SIARAN_PATH
+        value: /classes?q={topic}|/classes?tag={keyword}
+      - key: PARTNER_SIARAN_API_KEY
+        sync: false
+      # LensAjar bisa ~4 detik untuk /content dan 20-26 detik untuk /scan (AI).
+      - key: PARTNER_TIMEOUT
+        value: "8"
+      - key: PARTNER_SLOW_TIMEOUT
+        value: "30"
+      - key: PARTNER_CACHE_TTL
+        value: "1800"

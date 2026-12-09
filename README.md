@@ -201,7 +201,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 cd core-service
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest -q                                   # 69 test
+pytest -q                                   # 71 test
 JWT_SECRET=$(openssl rand -hex 32) DB_PATH=./dev.db uvicorn app.main:app --port 8000
 # buka http://localhost:8000/api/docs
 ```
@@ -302,7 +302,7 @@ Bila layanan integrasi mati, blok "Belajar lebih lanjut" (kelas video NobarIlmu 
 
 ## 8. Pengujian
 
-`pytest -q` di `core-service/` menjalankan 69 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
+`pytest -q` di `core-service/` menjalankan 71 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
 kuota Free/Pro dan reset harian, ekspor, endpoint publik (API key, rate limit, tidak membocorkan data internal),
 serta ACL (variasi skema mitra, NobarIlmu, LensAjar + fallback scan, mitra mati, cache basi).
 

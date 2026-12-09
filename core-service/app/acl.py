@@ -271,6 +271,24 @@ def _fill(template: str, topic: str, keyword: str = "") -> str:
     )
 
 
+def _send(client: httpx.Client, method: str, url: str, attempts: int = 2, **kwargs) -> httpx.Response:
+    """Kirim ke mitra; gagal sesaat (5xx / koneksi putus) dicoba ulang sekali dengan jeda singkat.
+    Timeout TIDAK diulang: pengguna sudah menunggu lama, dan mitra yang lambat tidak menjadi cepat."""
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = client.request(method, url, **kwargs)
+        except (httpx.ConnectError, httpx.RemoteProtocolError) as exc:
+            if attempt == attempts:
+                raise
+            log.warning("Mitra %s %s percobaan %d/%d gagal: %r", method, url, attempt, attempts, exc)
+        else:
+            if resp.status_code < 500 or attempt == attempts:
+                return resp
+            log.warning("Mitra %s %s percobaan %d/%d: HTTP %d", method, url, attempt, attempts, resp.status_code)
+        time.sleep(_RETRY_DELAY * attempt)
+    raise AssertionError("tidak terjangkau")
+
+
 class PartnerClient:
     """GET ke satu atau beberapa path mitra (dipisah `|`, dicoba berurutan, hasil digabung).
 
@@ -311,7 +329,7 @@ class PartnerClient:
 
     def _get(self, client: httpx.Client, url: str) -> Any:
         """None bila 404 (topik tidak ada di mitra); error lain dilempar (mitra bermasalah)."""
-        resp = client.get(url, headers=self._headers())
+        resp = _send(client, "GET", url, headers=self._headers())
         if resp.status_code == 404:
             return None
         resp.raise_for_status()
@@ -335,7 +353,7 @@ class PartnerClient:
         s = get_settings()
         base = self.base_url.rstrip("/")
         with httpx.Client(timeout=s.partner_slow_timeout, transport=_TRANSPORT) as client:
-            resp = client.post(base + self.scan_path, json={"object": topic}, headers=self._headers())
+            resp = _send(client, "POST", base + self.scan_path, json={"object": topic}, headers=self._headers())
             if resp.status_code in (400, 404, 422):  # topik tidak dikenali: kosong, bukan mitra mati
                 return []
             resp.raise_for_status()
@@ -369,7 +387,8 @@ class PartnerClient:
                 items = self._lookup(client, topic)
             if not items and self.scan_path:
                 items = self._scan(topic)
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("Mitra %s gagal untuk topic %r: %r", self.base_url, topic, exc)
             if hit:  # mitra mati: pakai data lama daripada kosong
                 return {"status": "stale", "items": hit[1]}
             return {"status": "unavailable", "items": []}

@@ -271,6 +271,7 @@ def test_references_nobarilmu_search_by_title_then_keyword_tags(client, env):
 
 def test_references_nobarilmu_down_stops_early(client, env):
     h = signup(client, "nobar2@x.id")
+    acl._RETRY_DELAY = 0
     calls = []
 
     def handler(request):
@@ -285,7 +286,7 @@ def test_references_nobarilmu_down_stops_early(client, env):
     )
     body = client.get("/api/references", params={"topic": "Mitigasi Banjir"}, headers=h).json()
     assert body["live_sessions"] == {"status": "unavailable", "items": []}
-    assert len(calls) == 1  # tidak menunggu timeout berulang
+    assert len(calls) == 2  # satu kali coba ulang, lalu berhenti (tidak lanjut ke URL keyword lain)
 
 
 LENSAJAR_SCAN = {
@@ -546,3 +547,42 @@ def test_partner_class_catalog(client, env):
     body = client.get("/api/partners/classes", headers=h).json()
     assert body["status"] == "ok" and len(body["items"]) == 8  # katalog tidak dibatasi 5
     assert body["items"][0] == {"title": "Kelas 0", "description": "Sains", "tags": [], "ref": "kelas-0"}
+
+
+def test_references_retry_transient_partner_error_once(client, env):
+    """LensAjar /scan kadang 500 sesaat: dicoba ulang sekali, lalu berhasil."""
+    h = signup(client, "retry@x.id")
+    acl._RETRY_DELAY = 0
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "POST":
+            return httpx.Response(500) if calls.count(("POST", "/api/scan")) == 1 else httpx.Response(200, json=LENSAJAR_SCAN)
+        if calls.count(("GET", "/api/content/gaya-gravitasi")) == 1 and request.url.path == "/api/content/gaya-gravitasi":
+            raise httpx.ConnectError("putus")
+        return httpx.Response(404)
+
+    _lensajar_env(env, handler)
+    mats = client.get("/api/references", params={"topic": "Gaya Gravitasi"}, headers=h).json()["materials"]
+    assert mats["status"] == "ok"
+    assert calls.count(("GET", "/api/content/gaya-gravitasi")) == 2
+    assert calls.count(("POST", "/api/scan")) == 2
+
+
+def test_references_partner_timeout_is_not_retried(client, env):
+    h = signup(client, "retry2@x.id")
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        raise httpx.ReadTimeout("lama")
+
+    _lensajar_env(env, handler)
+    env.setenv("PARTNER_MATERI_SCAN_PATH", "")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    acl.reset_clients()
+    mats = client.get("/api/references", params={"topic": "Fotosintesis"}, headers=h).json()["materials"]
+    assert mats == {"status": "unavailable", "items": []} and len(calls) == 1
