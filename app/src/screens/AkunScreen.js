@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import Feather from '@expo/vector-icons/Feather';
 import * as Api from '../ApiService';
@@ -175,10 +175,19 @@ export default function AkunScreen() {
           variant="destructive"
           loading={leaving}
           accessibilityHint="Keluar dari akun dan kembali ke layar Masuk"
-          onPress={async () => {
-            setLeaving(true);
-            await logout();
-          }}
+          onPress={() =>
+            Alert.alert('Keluar dari akun?', 'Draft intisari yang belum dikirim di HP ini akan dihapus.', [
+              { text: 'Batal', style: 'cancel' },
+              {
+                text: 'Keluar',
+                style: 'destructive',
+                onPress: async () => {
+                  setLeaving(true);
+                  await logout();
+                },
+              },
+            ])
+          }
         />
       </FadeIn>
     </Screen>

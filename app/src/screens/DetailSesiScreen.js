@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Linking, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Easing, Linking, StyleSheet, Text, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import * as Clipboard from 'expo-clipboard';
 import * as Api from '../ApiService';
-import { getDraft, setDraft } from '../drafts';
+import { getDraft, loadDraft, setDraft } from '../drafts';
 import { validateSummary, LIMITS } from '../validation';
 import {
   AttemptDots,
@@ -68,7 +68,9 @@ function TopBar({ onBack, status, final }) {
       >
         <Feather name="chevron-left" size={22} color={colors.text} />
       </PressableScale>
-      <Label style={styles.topBarTitle}>Detail sesi</Label>
+      <Label style={styles.topBarTitle} accessibilityRole="header">
+        Detail sesi
+      </Label>
       {status ? <StatusPill status={status} final={final} /> : <View />}
     </View>
   );
@@ -110,6 +112,89 @@ function UnlockMark() {
   );
 }
 
+// Penanda alur: Penjelasan -> Cek pemahaman -> Hasil akhir. Pengguna tahu sedang di langkah mana.
+const STEPS = ['Penjelasan', 'Cek pemahaman', 'Hasil akhir'];
+
+function Stepper({ unlocked, lockedFinal }) {
+  const current = unlocked ? 2 : 1;
+  return (
+    <View
+      style={styles.stepper}
+      accessible
+      accessibilityLabel={
+        unlocked
+          ? 'Langkah 3 dari 3: hasil akhir terbuka'
+          : lockedFinal
+            ? 'Langkah 2 dari 3: cek pemahaman, percobaan habis'
+            : 'Langkah 2 dari 3: cek pemahaman'
+      }
+    >
+      {STEPS.map((label, i) => {
+        const done = i < current || unlocked;
+        const active = i === current && !unlocked;
+        const tone = done ? tones.success : active ? (lockedFinal ? tones.danger : tones.info) : null;
+        return (
+          <View key={label} style={styles.step}>
+            <View
+              style={[
+                styles.stepDot,
+                tone && { borderColor: tone.border, backgroundColor: tone.bg },
+              ]}
+            >
+              {done ? (
+                <Feather name="check" size={12} color={tones.success.fg} />
+              ) : (
+                <Text style={[styles.stepNo, tone && { color: tone.fg }]}>{i + 1}</Text>
+              )}
+            </View>
+            <Text style={[styles.stepLabel, (done || active) && styles.stepLabelOn]} numberOfLines={1}>
+              {label}
+            </Text>
+            {i < STEPS.length - 1 ? <View style={[styles.stepLine, done && styles.stepLineDone]} /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// Kriteria lolos, ditampilkan sebelum pengguna menulis (bantuan, bukan tebak-tebakan).
+const CRITERIA = [
+  'Tulis dengan kata-katamu sendiri, jangan salin kalimat penjelasan.',
+  'Sebut konsep kunci dan jelaskan kenapa/bagaimana, bukan cuma apa.',
+  'Singkat saja: 2–5 kalimat sudah cukup.',
+];
+
+function Criteria() {
+  return (
+    <Card variant="nested" compact>
+      <Label>Supaya lolos</Label>
+      {CRITERIA.map((text) => (
+        <View key={text} style={styles.bullet}>
+          <View style={styles.bulletDot} />
+          <Body muted small style={styles.flex}>
+            {text}
+          </Body>
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+// Detik berjalan selama AI menilai, agar penantian ~30 detik terasa bergerak.
+function useElapsed(running) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) {
+      setSeconds(0);
+      return undefined;
+    }
+    const id = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  return seconds;
+}
+
 // Area hasil akhir saat masih LOCKED: tidak ada konten hasil, hanya penanda terkunci.
 function LockedResult({ final, exportEnabled }) {
   return (
@@ -126,15 +211,24 @@ function LockedResult({ final, exportEnabled }) {
       <Body muted small>
         {final
           ? 'Percobaan sudah habis, jadi hasil akhir sesi ini tidak dapat dibuka.'
-          : 'Hasil akhir terbuka setelah kamu lolos logic checkpoint di atas.'}
+          : 'Hasil akhir terbuka setelah kamu lolos cek pemahaman di atas.'}
       </Body>
       <View style={styles.actions}>
-        <Button title="Salin hasil akhir" icon="copy" variant="secondary" disabled />
+        <Button
+          title="Salin hasil akhir"
+          icon="copy"
+          variant="secondary"
+          disabled
+          accessibilityHint="Belum bisa dipakai: hasil akhir masih terkunci"
+        />
         <Button
           title={exportEnabled ? 'Ekspor dengan catatan pemahaman' : 'Ekspor · Khusus Pro'}
           icon="share"
           variant="secondary"
           disabled
+          accessibilityHint={
+            exportEnabled ? 'Belum bisa dipakai: hasil akhir masih terkunci' : 'Ekspor hanya tersedia untuk paket Pro'
+          }
         />
       </View>
     </Card>
@@ -165,7 +259,7 @@ function PartnerBlock({ title, source, icon, block, render }) {
   );
 }
 
-function References({ refs, onOpenClass, onOpenCatalog }) {
+function References({ refs, onOpenClass, onOpenCatalog, lead }) {
   if (!refs) return null;
   const { liveSessions, materials } = refs;
   const visible = [liveSessions, materials].some((b) => (b.status === 'ok' || b.status === 'stale') && b.items.length);
@@ -175,6 +269,7 @@ function References({ refs, onOpenClass, onOpenCatalog }) {
   return (
     <View style={styles.section}>
       <SectionHeader title="Belajar lebih lanjut" icon="compass" />
+      {lead ? <Body muted small>{lead}</Body> : null}
       <PartnerBlock
         title="Kelas video terkait"
         source="NobarIlmu"
@@ -276,8 +371,20 @@ export default function DetailSesiScreen({ navigation, route }) {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [submitError, setSubmitError] = useState(null);
+  const elapsed = useElapsed(submitting);
 
-  const [copyNote, setCopyNote] = useState(null);
+  // Draft dari perangkat (aplikasi sempat ditutup): isi kolom bila pengguna belum mengetik.
+  useEffect(() => {
+    let active = true;
+    loadDraft(sessionId).then((text) => {
+      if (active && text) setSummary((current) => current || text);
+    });
+    return () => {
+      active = false;
+    };
+  }, [sessionId]);
+
+  const [copyNote, setCopyNote] = useState(null); // { tone, text }
   const [exporting, setExporting] = useState(false);
   const alive = useRef(true);
 
@@ -311,13 +418,7 @@ export default function DetailSesiScreen({ navigation, route }) {
     setDraft(sessionId, text);
   };
 
-  const submit = async () => {
-    if (submitting) return;
-    const found = validateSummary(summary);
-    setFieldError(found.summary || null);
-    setSubmitError(null);
-    if (found.summary) return;
-
+  const send = async () => {
     setSubmitting(true);
     try {
       const res = await Api.submitCheckpoint(sessionId, summary.trim());
@@ -326,6 +427,11 @@ export default function DetailSesiScreen({ navigation, route }) {
         setDraft(sessionId, '');
         setSummary('');
       }
+      AccessibilityInfo.announceForAccessibility?.(
+        res.passed
+          ? 'Lolos cek pemahaman. Hasil akhir sekarang terbuka.'
+          : `Belum lolos. Sisa ${res.attempts_left} percobaan. ${res.feedback || ''}`,
+      );
       await load(); // ambil status, copy_enabled, dan export_enabled terbaru
     } catch (err) {
       if (err.status === 409) await load();
@@ -336,12 +442,36 @@ export default function DetailSesiScreen({ navigation, route }) {
     }
   };
 
+  const submit = () => {
+    if (submitting) return;
+    // Cek panjang + kemiripan dengan penjelasan di HP: salinan mentah tetap memotong percobaan di server.
+    const found = validateSummary(summary, session?.explanation);
+    setFieldError(found.summary || null);
+    setSubmitError(null);
+    if (found.summary) {
+      AccessibilityInfo.announceForAccessibility?.(found.summary);
+      return;
+    }
+    if (session?.attempts_left === 1) {
+      Alert.alert(
+        'Percobaan terakhir',
+        'Kalau belum lolos, hasil akhir sesi ini terkunci permanen. Baca ulang intisarimu dulu bila perlu.',
+        [
+          { text: 'Periksa lagi', style: 'cancel' },
+          { text: 'Kirim sekarang', onPress: send },
+        ],
+      );
+      return;
+    }
+    send();
+  };
+
   const copyResult = async () => {
     try {
       await Clipboard.setStringAsync(session.final_result || '');
-      setCopyNote('Hasil akhir disalin.');
+      setCopyNote({ tone: 'success', text: 'Hasil akhir disalin.' });
     } catch {
-      setCopyNote('Gagal menyalin. Coba lagi.');
+      setCopyNote({ tone: 'danger', text: 'Gagal menyalin. Coba lagi.' });
     }
   };
 
@@ -350,9 +480,9 @@ export default function DetailSesiScreen({ navigation, route }) {
     try {
       const data = await Api.getExport(sessionId);
       await Clipboard.setStringAsync(exportText(data));
-      setCopyNote('Ekspor (hasil akhir + catatan pemahaman) disalin.');
+      setCopyNote({ tone: 'success', text: 'Ekspor (hasil akhir + catatan pemahaman) disalin.' });
     } catch (err) {
-      setCopyNote(err.message || 'Ekspor gagal.');
+      setCopyNote({ tone: 'danger', text: err.message || 'Ekspor gagal.' });
     } finally {
       setExporting(false);
     }
@@ -405,6 +535,19 @@ export default function DetailSesiScreen({ navigation, route }) {
   const failedFeedback = !unlocked && result && !result.passed ? result.feedback : null;
   const feedbackTone = attemptsLeft <= 1 ? 'warning' : 'info';
   const longQuestion = (session.question || '').length > 160;
+  const hasRefs =
+    !!refs &&
+    [refs.liveSessions, refs.materials].some((b) => (b.status === 'ok' || b.status === 'stale') && b.items.length);
+  // Setelah gagal, materi mitra paling berguna: tampilkan tepat di bawah cek pemahaman.
+  const refsEarly = !unlocked && !lockedFinal && !!failedFeedback;
+  const references = (
+    <References
+      refs={refs}
+      lead={refsEarly ? 'Bacaan dan video ini bisa membantumu sebelum mencoba lagi.' : null}
+      onOpenClass={(item) => navigation.navigate('KelasVideo', { classRef: item.ref, title: item.title })}
+      onOpenCatalog={() => navigation.navigate('KatalogVideo')}
+    />
+  );
 
   return (
     <Screen refreshing={false} onRefresh={load} edges={['top', 'bottom']}>
@@ -423,6 +566,8 @@ export default function DetailSesiScreen({ navigation, route }) {
         </Text>
       </FadeIn>
 
+      <Stepper unlocked={unlocked} lockedFinal={lockedFinal} />
+
       {loadError ? <Banner onRetry={load}>{loadError.message}</Banner> : null}
 
       {/* 1. Penjelasan: selalu terbuka */}
@@ -438,7 +583,7 @@ export default function DetailSesiScreen({ navigation, route }) {
         <FadeIn index={2}>
           <Card tone={lockedFinal ? tones.danger : undefined}>
             <SectionHeader
-              title="Logic checkpoint"
+              title="Cek pemahaman"
               icon="edit-3"
               right={<AttemptDots left={attemptsLeft} />}
             />
@@ -448,9 +593,12 @@ export default function DetailSesiScreen({ navigation, route }) {
                 Hasil akhir tetap terkunci, tetapi penjelasan di atas tetap bisa kamu baca.
               </Banner>
             ) : (
-              <Body muted small>
-                Tulis ulang intisari penjelasan dengan kata-katamu sendiri. Sisa percobaan: {session.attempts_left} dari 3.
-              </Body>
+              <>
+                <Body muted small>
+                  Tulis ulang intisari penjelasan dengan kata-katamu sendiri. Sisa percobaan: {session.attempts_left} dari 3.
+                </Body>
+                {!failedFeedback ? <Criteria /> : null}
+              </>
             )}
 
             {failedFeedback ? (
@@ -462,6 +610,9 @@ export default function DetailSesiScreen({ navigation, route }) {
                 <Body small style={styles.feedbackText}>
                   {failedFeedback}
                 </Body>
+                {!lockedFinal && hasRefs ? (
+                  <Body muted small>Masih bingung? Baca materi atau tonton video terkait di bawah sebelum mencoba lagi.</Body>
+                ) : null}
               </Card>
             ) : null}
 
@@ -497,13 +648,17 @@ export default function DetailSesiScreen({ navigation, route }) {
               disabled={lockedFinal}
             />
             {submitting ? (
-              <Mono accessibilityLiveRegion="polite">AI sedang menilai intisarimu. Bisa memakan waktu hingga 30 detik.</Mono>
+              <Mono accessibilityLiveRegion="polite">
+                AI sedang menilai intisarimu ({elapsed} dtk). Biasanya selesai dalam 30 detik.
+              </Mono>
             ) : null}
           </Card>
         </FadeIn>
       ) : null}
 
-      {unlocked && result?.passed ? <Banner tone="success" title="Lolos checkpoint">{result.feedback}</Banner> : null}
+      {refsEarly ? references : null}
+
+      {unlocked && result?.passed ? <Banner tone="success" title="Lolos cek pemahaman">{result.feedback}</Banner> : null}
 
       {/* 3. Hasil akhir: konten hanya saat UNLOCKED */}
       {unlocked ? (
@@ -520,7 +675,7 @@ export default function DetailSesiScreen({ navigation, route }) {
             <Card variant="nested" compact>
               <Body selectable={session.copy_enabled}>{session.final_result}</Body>
             </Card>
-            {copyNote ? <Banner tone="info">{copyNote}</Banner> : null}
+            {copyNote ? <Banner tone={copyNote.tone}>{copyNote.text}</Banner> : null}
             <View style={styles.actions}>
               <Button title="Salin hasil akhir" icon="copy" onPress={copyResult} disabled={!session.copy_enabled} />
               <Button
@@ -542,11 +697,7 @@ export default function DetailSesiScreen({ navigation, route }) {
       )}
 
       {/* 4. Referensi terkait (opsional) */}
-      <References
-        refs={refs}
-        onOpenClass={(item) => navigation.navigate('KelasVideo', { classRef: item.ref, title: item.title })}
-        onOpenCatalog={() => navigation.navigate('KatalogVideo')}
-      />
+      {refsEarly ? null : references}
 
       <Mono style={styles.meta}>Dibuat {formatDate(session.created_at)}</Mono>
     </Screen>
@@ -602,4 +753,21 @@ const styles = StyleSheet.create({
   linkButton: { alignSelf: 'flex-start', marginLeft: -space.sm },
 
   meta: { textAlign: 'center', marginTop: space.sm },
+
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: space.xxs },
+  step: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stepDot: {
+    width: 22,
+    height: 22,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepNo: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.textMuted },
+  stepLabel: { flexShrink: 1, fontFamily: fonts.medium, fontSize: 12, lineHeight: 16, color: colors.textMuted },
+  stepLabelOn: { color: colors.text },
+  stepLine: { flex: 1, minWidth: 6, height: 1, backgroundColor: colors.border },
+  stepLineDone: { backgroundColor: tones.success.border },
 });

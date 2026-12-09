@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import Feather from '@expo/vector-icons/Feather';
@@ -18,11 +18,13 @@ import {
   SectionHeader,
   SkeletonCard,
   StatusPill,
+  TextField,
   Title,
   colors,
   contentWidth,
   fonts,
   radius,
+  sizes,
   space,
   tones,
   formatDate,
@@ -30,14 +32,50 @@ import {
 
 const EMPTY = { __empty: true };
 
-function Header({ error, onRetry }) {
+const FILTERS = [
+  { key: 'all', label: 'Semua' },
+  { key: 'locked', label: 'Terkunci' },
+  { key: 'unlocked', label: 'Terbuka' },
+];
+
+function Header({ error, onRetry, query, onQuery, filter, onFilter, showTools }) {
   return (
     <View style={styles.header}>
       <Title>Riwayat</Title>
       <Body muted small>
-        Sesi yang pernah kamu buat dan bukti setiap checkpoint yang kamu lolosi.
+        Sesi yang pernah kamu buat dan bukti setiap cek pemahaman yang kamu lolosi.
       </Body>
       {error ? <Banner onRetry={onRetry}>{error.message}</Banner> : null}
+      {showTools ? (
+        <>
+          <TextField
+            label="Cari sesi"
+            value={query}
+            onChangeText={onQuery}
+            placeholder="Topik atau pertanyaan"
+            autoCapitalize="none"
+            returnKeyType="search"
+          />
+          <View style={styles.filters} accessibilityRole="tablist">
+            {FILTERS.map((f) => {
+              const on = filter === f.key;
+              return (
+                <PressableScale
+                  key={f.key}
+                  onPress={() => onFilter(f.key)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={`Tampilkan sesi ${f.label.toLowerCase()}`}
+                  style={[styles.filter, on && styles.filterOn]}
+                  pressedStyle={styles.filterPressed}
+                >
+                  <Text style={[styles.filterText, on && styles.filterTextOn]}>{f.label}</Text>
+                </PressableScale>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
     </View>
   );
 }
@@ -77,7 +115,7 @@ function ProofCard({ item, index, onOpen }) {
           <Feather name="award" size={20} color={colors.success} />
         </View>
         <View style={styles.proofMain}>
-          <Label style={styles.proofLabel}>Lolos checkpoint</Label>
+          <Label style={styles.proofLabel}>Lolos cek pemahaman</Label>
           <Text style={styles.proofTitle} numberOfLines={2}>
             {item.topic}
           </Text>
@@ -96,6 +134,19 @@ export default function RiwayatScreen({ navigation }) {
   const [proofs, setProofs] = useState(null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+
+  const visibleSessions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (sessions || []).filter((item) => {
+      if (filter === 'locked' && item.status === 'UNLOCKED') return false;
+      if (filter === 'unlocked' && item.status !== 'UNLOCKED') return false;
+      if (!q) return true;
+      return `${item.topic || ''} ${item.question || ''}`.toLowerCase().includes(q);
+    });
+  }, [sessions, query, filter]);
+  const filtering = !!query.trim() || filter !== 'all';
 
   const load = useCallback(async () => {
     setError(null);
@@ -154,7 +205,13 @@ export default function RiwayatScreen({ navigation }) {
   }
 
   const sections = [
-    { key: 'sessions', title: 'Sesi belajar', icon: 'layers', count: sessions.length, data: sessions.length ? sessions : [EMPTY] },
+    {
+      key: 'sessions',
+      title: 'Sesi belajar',
+      icon: 'layers',
+      count: visibleSessions.length,
+      data: visibleSessions.length ? visibleSessions : [EMPTY],
+    },
     { key: 'proofs', title: 'Bukti belajar', icon: 'award', count: proofs?.length ?? 0, data: proofs?.length ? proofs : [EMPTY] },
   ];
 
@@ -162,14 +219,38 @@ export default function RiwayatScreen({ navigation }) {
     if (item.__empty) {
       return section.key === 'sessions' ? (
         <View style={styles.emptyBox}>
-          <EmptyState icon="book-open" title="Belum ada sesi">
-            Buat sesi pertamamu di tab Belajar.
-          </EmptyState>
+          {filtering && sessions.length ? (
+            <EmptyState
+              icon="search"
+              title="Tidak ada sesi yang cocok"
+              action={
+                <Button
+                  title="Hapus pencarian"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => {
+                    setQuery('');
+                    setFilter('all');
+                  }}
+                />
+              }
+            >
+              Coba kata kunci lain atau ubah filter.
+            </EmptyState>
+          ) : (
+            <EmptyState
+              icon="book-open"
+              title="Belum ada sesi"
+              action={<Button title="Mulai belajar" size="sm" onPress={() => navigation.navigate('Belajar')} />}
+            >
+              Buat sesi pertamamu di tab Belajar.
+            </EmptyState>
+          )}
         </View>
       ) : (
         <View style={styles.emptyBox}>
           <EmptyState icon="award" title="Belum ada bukti belajar">
-            Bukti tercatat setiap kali kamu lolos logic checkpoint.
+            Bukti tercatat setiap kali kamu lolos cek pemahaman.
           </EmptyState>
         </View>
       );
@@ -190,7 +271,18 @@ export default function RiwayatScreen({ navigation }) {
         renderSectionHeader={({ section }) => (
           <SectionHeader title={section.title} icon={section.icon} count={section.count} style={styles.sectionHeader} />
         )}
-        ListHeaderComponent={<Header error={error} onRetry={load} />}
+        ListHeaderComponent={
+          <Header
+            error={error}
+            onRetry={load}
+            query={query}
+            onQuery={setQuery}
+            filter={filter}
+            onFilter={setFilter}
+            showTools={sessions.length > 0}
+          />
+        }
+        keyboardShouldPersistTaps="handled"
         ItemSeparatorComponent={Gap}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={styles.list}
@@ -214,6 +306,19 @@ const Gap = () => <View style={styles.gap} />;
 
 const styles = StyleSheet.create({
   header: { gap: space.xs, paddingBottom: space.xs },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  filter: {
+    minHeight: sizes.touch,
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  filterOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterPressed: { backgroundColor: colors.surfacePressed },
+  filterText: { fontFamily: fonts.medium, fontSize: 14, color: colors.textSecondary },
+  filterTextOn: { color: colors.onPrimary },
   skeletons: { gap: space.xs, marginTop: space.md },
   list: { ...contentWidth, paddingHorizontal: space.screenX, paddingTop: space.md, paddingBottom: space.xxl },
   sectionHeader: { marginTop: space.lg, marginBottom: space.sm },

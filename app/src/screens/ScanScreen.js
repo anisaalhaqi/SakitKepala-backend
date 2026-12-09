@@ -92,7 +92,8 @@ function MaterialDetail({ state }) {
       ) : null}
       {m.url ? (
         <Button
-          title="Buka sumber bacaan"
+          title="Buka materi"
+          accessibilityHint="Membuka materi di browser"
           icon="external-link"
           variant="ghost"
           size="sm"
@@ -202,7 +203,7 @@ export default function ScanScreen({ navigation }) {
       </FadeIn>
 
       <Card compact>
-        {photo ? <Image source={{ uri: photo }} style={styles.photo} accessibilityLabel="Foto yang di-scan" /> : null}
+        {photo ? <Image source={{ uri: photo }} style={styles.photo} accessibilityLabel={result?.object?.name ? `Foto ${result.object.name} yang di-scan` : 'Foto yang di-scan'} /> : null}
         <View style={styles.pickRow}>
           <Button title="Ambil foto" icon="camera" onPress={() => pick('camera')} loading={scanning} style={styles.flex} />
           <Button

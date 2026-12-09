@@ -97,7 +97,7 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(async () => {
     Api.setToken(null);
-    clearDrafts();
+    clearDrafts().catch(() => {});
     await clearStoredSession();
     setUser(null);
     setNotice(null);

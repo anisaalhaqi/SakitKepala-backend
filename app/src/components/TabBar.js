@@ -91,5 +91,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     backgroundColor: colors.accentStrong,
   },
-  label: { fontFamily: fonts.mono, fontSize: 11, letterSpacing: 0.4 },
+  label: { fontFamily: fonts.mono, fontSize: 12, letterSpacing: 0.4 },
 });

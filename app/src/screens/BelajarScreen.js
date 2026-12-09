@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import { useFocusEffect } from '@react-navigation/native';
+import Feather from '@expo/vector-icons/Feather';
 import * as Api from '../ApiService';
 import { useAuth } from '../AuthContext';
 import { validateSessionForm, LIMITS } from '../validation';
@@ -17,11 +19,16 @@ import {
   Meter,
   Metric,
   Mono,
+  PressableScale,
   Screen,
   SectionHeader,
   Skeleton,
   TextField,
   Wordmark,
+  colors,
+  fonts,
+  radius,
+  sizes,
   space,
   tierLabel,
   tones,
@@ -31,6 +38,73 @@ function greetingName(email) {
   if (!email) return null;
   const name = email.split('@')[0];
   return name ? name.charAt(0).toUpperCase() + name.slice(1) : null;
+}
+
+const ONBOARDING_KEY = 'pahamin_onboarding_seen';
+
+const HOW_IT_WORKS = [
+  ['help-circle', 'Tanya', 'Tulis topik dan pertanyaanmu.'],
+  ['book-open', 'Baca', 'Penjelasan AI langsung tampil.'],
+  ['edit-3', 'Tulis ulang', 'Jelaskan intisarinya dengan kata-katamu (3 percobaan).'],
+  ['unlock', 'Buka hasil', 'Lolos cek pemahaman, hasil akhir terbuka.'],
+];
+
+// Kartu "Cara kerja" untuk pengguna baru; bisa ditutup dan tidak muncul lagi.
+function HowItWorks({ onClose }) {
+  return (
+    <Card compact>
+      <View style={styles.howHead}>
+        <SectionHeader title="Cara kerja PahamIn" icon="info" />
+        <PressableScale
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Tutup panduan cara kerja"
+          style={styles.close}
+          pressedStyle={styles.closePressed}
+        >
+          <Feather name="x" size={18} color={colors.textSecondary} />
+        </PressableScale>
+      </View>
+      {HOW_IT_WORKS.map(([icon, title, text], i) => (
+        <View key={title} style={styles.howRow} accessible accessibilityLabel={`Langkah ${i + 1}, ${title}: ${text}`}>
+          <View style={styles.howIcon}>
+            <Feather name={icon} size={14} color={colors.accentStrong} />
+          </View>
+          <View style={styles.flex}>
+            <Text style={styles.howTitle}>{`${i + 1}. ${title}`}</Text>
+            <Body muted small>{text}</Body>
+          </View>
+        </View>
+      ))}
+      <Button title="Mengerti" size="sm" variant="secondary" onPress={onClose} style={styles.howButton} />
+    </Card>
+  );
+}
+
+// Topik sesi terakhir sebagai chip: belajar ulang tanpa mengetik (dan tanpa salah ketik).
+function RecentTopics({ topics, onPick }) {
+  if (!topics.length) return null;
+  return (
+    <View style={styles.recent}>
+      <Label>Topik terakhir</Label>
+      <View style={styles.chips}>
+        {topics.map((t) => (
+          <PressableScale
+            key={t}
+            onPress={() => onPick(t)}
+            accessibilityRole="button"
+            accessibilityLabel={`Pakai topik ${t}`}
+            style={styles.chip}
+            pressedStyle={styles.chipPressed}
+          >
+            <Text style={styles.chipText} numberOfLines={1}>
+              {t}
+            </Text>
+          </PressableScale>
+        ))}
+      </View>
+    </View>
+  );
 }
 
 function QuotaCard({ quota, failed, onRetry, exhausted }) {
@@ -84,6 +158,50 @@ export default function BelajarScreen({ navigation, route }) {
   const [quota, setQuota] = useState(null);
   const [quotaFailed, setQuotaFailed] = useState(false);
   const questionRef = useRef(null);
+  const [showGuide, setShowGuide] = useState(false);
+  const [recentTopics, setRecentTopics] = useState([]);
+
+  useEffect(() => {
+    SecureStore.getItemAsync(ONBOARDING_KEY)
+      .then((seen) => setShowGuide(!seen))
+      .catch(() => {});
+  }, []);
+
+  const closeGuide = () => {
+    setShowGuide(false);
+    SecureStore.setItemAsync(ONBOARDING_KEY, '1').catch(() => {});
+  };
+
+  const loadRecent = useCallback(() => {
+    let alive = true;
+    Api.listSessions()
+      .then((list) => {
+        if (!alive || !Array.isArray(list)) return;
+        const seen = new Set();
+        const topics = [];
+        for (const item of list) {
+          const t = (item.topic || '').trim();
+          if (t && !seen.has(t.toLowerCase())) {
+            seen.add(t.toLowerCase());
+            topics.push(t);
+          }
+          if (topics.length >= 5) break;
+        }
+        setRecentTopics(topics);
+      })
+      .catch(() => {}); // tambahan saja; form tetap bisa dipakai
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useFocusEffect(loadRecent);
+
+  const pickTopic = (t) => {
+    setTopic(t.slice(0, LIMITS.topic.max));
+    setErrors((e) => ({ ...e, topic: undefined }));
+    questionRef.current?.focus();
+  };
 
   const loadQuota = useCallback(() => {
     let alive = true;
@@ -149,6 +267,12 @@ export default function BelajarScreen({ navigation, route }) {
         <Body muted>Penjelasan langsung tampil. Hasil akhir dibuka setelah kamu menulis ulang intisarinya.</Body>
       </FadeIn>
 
+      {showGuide ? (
+        <FadeIn index={1}>
+          <HowItWorks onClose={closeGuide} />
+        </FadeIn>
+      ) : null}
+
       <FadeIn index={1}>
         <QuotaCard quota={quota} failed={quotaFailed} onRetry={loadQuota} exhausted={quotaEmpty || quotaError} />
       </FadeIn>
@@ -185,6 +309,7 @@ export default function BelajarScreen({ navigation, route }) {
               accessibilityHint="Membuka daftar kelas video NobarIlmu"
             />
           </View>
+          <RecentTopics topics={recentTopics} onPick={pickTopic} />
           <TextField
             label="Topik"
             value={topic}
@@ -240,4 +365,36 @@ const styles = StyleSheet.create({
   quotaFailed: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   pending: { gap: space.xxs },
   partnerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+
+  howHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  close: { width: sizes.touch, height: sizes.touch, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', marginRight: -space.xs },
+  closePressed: { backgroundColor: colors.surfaceNested },
+  howRow: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' },
+  howIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surfaceNested,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  howTitle: { fontFamily: fonts.semibold, fontSize: 15, lineHeight: 21, color: colors.text },
+  howButton: { alignSelf: 'flex-start' },
+
+  recent: { gap: space.xs },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  chip: {
+    minHeight: sizes.touch,
+    maxWidth: '100%',
+    justifyContent: 'center',
+    paddingHorizontal: space.sm,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surfaceNested,
+  },
+  chipPressed: { backgroundColor: colors.surfacePressed },
+  chipText: { fontFamily: fonts.medium, fontSize: 14, color: colors.text },
 });
