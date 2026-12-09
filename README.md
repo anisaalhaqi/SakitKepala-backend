@@ -201,7 +201,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 cd core-service
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest -q                                   # 42 test
+pytest -q                                   # 69 test
 JWT_SECRET=$(openssl rand -hex 32) DB_PATH=./dev.db uvicorn app.main:app --port 8000
 # buka http://localhost:8000/api/docs
 ```
@@ -281,13 +281,28 @@ docker compose -f docker-compose.integration.yml up -d --build
 curl http://localhost:8100/api/health          # "service":"SakitKepala-integration"
 ```
 
-Aplikasi mobile mengarah ke layanan ini lewat `EXPO_PUBLIC_INTEGRATION_URL=http://<IP-laptop>:8100/api`
-(HP dan laptop di jaringan yang sama), atau ke hostname publik terpisah bila dibuatkan tunnel Cloudflare sendiri.
+**HTTPS publik untuk APK release.** Android memblokir `http://` biasa di APK release, jadi layanan integrasi
+dibuka lewat **tunnel Cloudflare kedua** (terpisah dari tunnel STB) dengan hostname `sakitkepala-int.stei.site`:
+
+1. Dashboard Cloudflare → **Networks → Tunnels → Create a tunnel → Cloudflared**, nama `k02-SakitKepala-integrasi`.
+2. **Public Hostname**: subdomain `sakitkepala-int`, domain `stei.site`, Type **HTTP**, URL **`integration:8000`**
+   (nama service di `docker-compose.integration.yml`, karena cloudflared berjalan di jaringan Docker yang sama).
+3. Salin token tunnel ini ke berkas terpisah (tidak di-commit, tidak masuk ke container integrasi):
+
+```bash
+cp .env.integration.tunnel.example .env.integration.tunnel   # isi TUNNEL_TOKEN tunnel integrasi
+docker compose -f docker-compose.integration.yml --profile tunnel up -d --build
+curl https://sakitkepala-int.stei.site/api/health            # "service":"SakitKepala-integration"
+```
+
+APK release memakai `EXPO_PUBLIC_INTEGRATION_URL=https://sakitkepala-int.stei.site/api` dari `app/eas.json`.
+Laptop/server yang menjalankan layanan ini harus menyala selama demo. Untuk uji cepat di jaringan yang sama (Expo Go)
+cukup `http://<IP-laptop>:8100/api` tanpa tunnel.
 Bila layanan integrasi mati, blok "Belajar lebih lanjut" (kelas video NobarIlmu + materi LensAjar) disembunyikan dan alur belajar tetap berjalan.
 
 ## 8. Pengujian
 
-`pytest -q` di `core-service/` menjalankan 58 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
+`pytest -q` di `core-service/` menjalankan 69 test: auth, gatekeeper (LOCKED/UNLOCKED, 3 percobaan, anti-salinan),
 kuota Free/Pro dan reset harian, ekspor, endpoint publik (API key, rate limit, tidak membocorkan data internal),
 serta ACL (variasi skema mitra, NobarIlmu, LensAjar + fallback scan, mitra mati, cache basi).
 

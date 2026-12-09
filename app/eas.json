@@ -1,0 +1,22 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://sakitkepala.stei.site/api",
+        "EXPO_PUBLIC_INTEGRATION_URL": "https://sakitkepala-int.stei.site/api"
+      }
+    },
+    "production": {
+      "extends": "preview",
+      "distribution": "store"
+    }
+  }
+}

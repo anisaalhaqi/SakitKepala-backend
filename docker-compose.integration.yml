@@ -4,7 +4,12 @@
 #   curl http://localhost:8100/api/health          -> "service":"SakitKepala-integration"
 # Image sama dengan microservice, tetapi SERVICE_MODE=integration hanya memasang
 # GET /api/references?topic= + /api/health, tanpa database dan tanpa AI.
-# Aplikasi mobile: EXPO_PUBLIC_INTEGRATION_URL=http://<IP-laptop>:8100/api
+# Aplikasi mobile (APK release) WAJIB lewat https: jalankan juga tunnel Cloudflare terpisah (profil "tunnel"):
+#   cp .env.integration.tunnel.example .env.integration.tunnel   (isi TUNNEL_TOKEN tunnel integrasi, BUKAN token STB)
+#   docker compose -f docker-compose.integration.yml --profile tunnel up -d --build
+#   Public hostname di Cloudflare: sakitkepala-int.stei.site -> HTTP integration:8000
+#   lalu EXPO_PUBLIC_INTEGRATION_URL=https://sakitkepala-int.stei.site/api
+# Uji di jaringan yang sama saja (Expo Go): EXPO_PUBLIC_INTEGRATION_URL=http://<IP-laptop>:8100/api
 name: sakitkepala-integration  # terpisah dari stack microservice
 services:
   integration:
@@ -17,3 +22,26 @@ services:
     ports:
       - "8100:8000"
     mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Tunnel Cloudflare khusus layanan integrasi -> https publik untuk APK release.
+  # Hanya menyala dengan --profile tunnel. Token disimpan terpisah agar tidak ikut masuk ke container integrasi.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file:
+      - path: .env.integration.tunnel
+        required: false   # tanpa berkas ini, profil tunnel saja yang tidak bisa dipakai
+    depends_on:
+      integration:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.25

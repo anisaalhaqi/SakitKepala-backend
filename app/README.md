@@ -94,6 +94,27 @@ request lain.
 | 503 | Pesan layanan AI tidak tersedia dan tombol coba lagi |
 | Timeout / jaringan putus | Pesan yang jelas dan tombol coba lagi; aplikasi tidak crash |
 
+## Build APK release (EAS)
+
+Profil build ada di `eas.json`. URL diambil dari sana (bukan dari `.env`), dan keduanya **https**:
+`EXPO_PUBLIC_API_URL=https://sakitkepala.stei.site/api` dan
+`EXPO_PUBLIC_INTEGRATION_URL=https://sakitkepala-int.stei.site/api` (layanan integrasi lewat tunnel kedua, lihat README backend
+bagian 7). Android memblokir `http://` biasa di APK release, jadi URL LAN tidak bisa dipakai di sini.
+Kunci API mitra tidak ada di aplikasi; semuanya dipegang layanan integrasi.
+
+```bash
+npm i -g eas-cli
+eas login
+eas init                                   # sekali: menautkan proyek ke akun Expo (menambah projectId di app.json)
+eas build -p android --profile preview     # menghasilkan .apk; unduh dari tautan yang diberikan
+```
+
+Simpan hasilnya sebagai `Aplikasi_Release.apk`. Sebelum dipakai demo, pasang di HP sungguhan dan pastikan:
+login berhasil, sesi baru dan cek pemahaman berjalan, **Scan benda** (LensAjar) dan **Kelas video** (NobarIlmu) menampilkan data.
+`npm test` memeriksa bahwa semua profil build memakai https dan tidak membawa kunci.
+
+Ikon, ikon adaptif Android, dan splash memakai identitas PahamIn (latar hitam, huruf P dengan titik aksen slate).
+
 ## Pengujian
 
 ```bash
