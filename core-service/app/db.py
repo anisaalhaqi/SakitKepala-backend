@@ -70,6 +70,25 @@ CREATE TABLE IF NOT EXISTS qa_pairs (
   UNIQUE (topic, question)
 );
 CREATE INDEX IF NOT EXISTS idx_qa_topic ON qa_pairs(topic, id);
+
+-- Sesi yang dimulai kelompok mitra lewat /api/public/v1/sessions. Tiap (partner, external_user_id)
+-- dipetakan ke satu baris `users` internal yang tidak bisa login, sehingga gatekeeper, kuota per
+-- pengguna, dan proof-of-learning dipakai ulang apa adanya.
+CREATE TABLE IF NOT EXISTS partner_users (
+  partner          TEXT NOT NULL,
+  external_user_id TEXT NOT NULL,
+  user_id          INTEGER NOT NULL UNIQUE REFERENCES users(id),
+  created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (partner, external_user_id)
+);
+
+-- Kuota harian sesi per kelompok mitra (WIB), menahan biaya AI walau external_user_id dikarang-karang
+CREATE TABLE IF NOT EXISTS partner_usage (
+  partner  TEXT NOT NULL,
+  day      TEXT NOT NULL,
+  sessions INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (partner, day)
+);
 """
 
 

@@ -38,6 +38,7 @@ class Settings:
     jwt_ttl_seconds: int
     api_keys: dict[str, str]
     partner_rate_per_min: int
+    partner_daily_quota: int  # sesi AI per kelompok mitra per hari (WIB)
     # Konteks Kuota & Langganan
     free_daily_quota: int
     subscription_simulation: bool
@@ -87,6 +88,7 @@ def get_settings() -> Settings:
         jwt_ttl_seconds=int(os.getenv("JWT_TTL_SECONDS", "3600")),
         api_keys=parse_api_keys(os.getenv("API_KEYS", "")),
         partner_rate_per_min=int(os.getenv("PARTNER_RATE_PER_MIN", "60")),
+        partner_daily_quota=int(os.getenv("PARTNER_DAILY_QUOTA", "100")),
         free_daily_quota=int(os.getenv("FREE_DAILY_QUOTA", "5")),
         subscription_simulation=_bool("SUBSCRIPTION_SIMULATION", True),
         max_attempts=int(os.getenv("MAX_ATTEMPTS", "3")),
@@ -112,6 +114,6 @@ def get_settings() -> Settings:
     )
     if provider == "http" and not (s.ai_api_url and s.ai_api_key and s.ai_model):
         raise RuntimeError("AI_PROVIDER=http membutuhkan AI_API_URL, AI_API_KEY, dan AI_MODEL")
-    if s.free_daily_quota < 1 or s.max_attempts < 1:
-        raise RuntimeError("FREE_DAILY_QUOTA dan MAX_ATTEMPTS minimal 1")
+    if s.free_daily_quota < 1 or s.max_attempts < 1 or s.partner_daily_quota < 1:
+        raise RuntimeError("FREE_DAILY_QUOTA, MAX_ATTEMPTS, dan PARTNER_DAILY_QUOTA minimal 1")
     return s

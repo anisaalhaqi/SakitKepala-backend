@@ -114,9 +114,13 @@ _versi kontrak_ (`/v1`, field `contract_version`).
 | GET    | `/api/public/v1/qa?topic=`        | API key | Pasangan Q&A per topic (untuk FAQ Materi Belajar)                 |
 | GET    | `/api/public/v1/questions?topic=` | API key | Daftar pertanyaan (pemantik diskusi Siaran Belajar)               |
 | GET    | `/api/public/v1/topics`           | API key | Topic yang tersedia + jumlah Q&A                                  |
+| POST   | `/api/public/v1/sessions`         | API key | Mitra mulai sesi `{external_user_id, topic, question}` bebas → LOCKED |
+| GET    | `/api/public/v1/sessions?external_user_id=` | API key | Riwayat sesi satu pengguna mitra                        |
+| GET    | `/api/public/v1/sessions/{id}?external_user_id=` | API key | Detail sesi; `final_result` hanya bila UNLOCKED    |
+| POST   | `/api/public/v1/sessions/{id}/checkpoint` | API key | Checkpoint `{external_user_id, summary}` → UNLOCKED bila lolos |
 
 Kode status penting: `401` kredensial salah, `403 LOCKED / PRO_REQUIRED` untuk ekspor, `404` sesi bukan milikmu,
-`409 ATTEMPTS_EXHAUSTED / ALREADY_UNLOCKED`, `422` input tidak valid, `429 QUOTA_EXCEEDED` atau terkena rate limit, `503` AI tidak tersedia.
+`409 ATTEMPTS_EXHAUSTED / ALREADY_UNLOCKED`, `422` input tidak valid, `429 QUOTA_EXCEEDED / PARTNER_QUOTA_EXCEEDED` atau terkena rate limit, `503` AI tidak tersedia.
 
 ### Contoh request
 
@@ -139,6 +143,10 @@ curl -X POST $BASE/sessions/{id}/checkpoint -H "Authorization: Bearer $TOKEN" -H
 
 # Untuk kelompok mitra
 curl "$BASE/public/v1/qa?topic=rekursi" -H "X-API-Key: <API_KEY_KELOMPOKMU>"
+
+# Kelompok mitra memulai sesi dengan pertanyaan bebas atas nama penggunanya
+curl -X POST $BASE/public/v1/sessions -H "X-API-Key: <API_KEY_KELOMPOKMU>" -H "Content-Type: application/json"   -d '{"external_user_id":"user-42","topic":"rekursi","question":"Kenapa rekursi butuh kasus dasar?"}'
+curl -X POST $BASE/public/v1/sessions/{id}/checkpoint -H "X-API-Key: <API_KEY_KELOMPOKMU>" -H "Content-Type: application/json"   -d '{"external_user_id":"user-42","summary":"Tanpa kasus dasar fungsi memanggil dirinya terus sampai stack habis, jadi harus ada titik berhenti."}'
 ```
 
 Respons `GET /api/public/v1/qa?topic=rekursi`:
@@ -162,6 +170,12 @@ Respons `GET /api/public/v1/qa?topic=rekursi`:
 3. Panggil endpoint `/api/public/v1/*` dengan header `X-API-Key`. Batas **60 panggilan/menit** per key; kena batas → `429` + `Retry-After`.
 4. Topic dicocokkan secara **persis** (tidak peka huruf besar/kecil). Pakai `/topics` untuk melihat topic yang tersedia.
 5. Topic tanpa data mengembalikan `200` dengan `count: 0`. Tangani sebagai kondisi biasa, bukan error.
+6. **Sesi belajar dari sistem mitra** (`/api/public/v1/sessions`): kirim pertanyaan bebas atas nama penggunamu lewat
+   `external_user_id` (ID di sistemmu, 1-64 karakter `A-Z a-z 0-9 . _ : @ -`). Alurnya sama dengan aplikasi kami:
+   `explanation` langsung terbuka, `final_result` ditahan (`LOCKED`) sampai penggunamu lolos checkpoint (maks. 3 percobaan).
+   Sesi hanya bisa diakses oleh API key yang membuatnya dengan `external_user_id` yang sama. Kuota: 5 sesi/hari per
+   `external_user_id` dan `PARTNER_DAILY_QUOTA` (default 100) sesi/hari per kelompok (`429 PARTNER_QUOTA_EXCEEDED`).
+   Endpoint ini memanggil AI: pakai timeout klien 35-60 detik.
 
 ## 6. Konfigurasi (`.env`)
 
@@ -173,6 +187,7 @@ Salin `.env.example` ke `.env`, isi, lalu `chmod 600 .env`. **Jangan di-commit.*
 | `TUNNEL_TOKEN`                         | Wajib, dari dashboard Cloudflare                                       |
 | `API_KEYS`                             | `nama:key,nama2:key2`, satu per kelompok mitra                         |
 | `FREE_DAILY_QUOTA` / `MAX_ATTEMPTS`    | 5 / 3                                                                  |
+| `PARTNER_DAILY_QUOTA`                  | Sesi AI per kelompok mitra per hari (default 100)                      |
 | `SUBSCRIPTION_SIMULATION`              | `true` = tombol upgrade Pro berupa simulasi                            |
 | `AI_PROVIDER`                          | `mock` (dev/test) atau `http` (API kompatibel OpenAI chat completions) |
 | `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | Wajib bila `AI_PROVIDER=http`. `AI_API_URL` = URL lengkap sampai `/chat/completions` |

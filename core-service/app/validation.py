@@ -139,21 +139,34 @@ def _quota_exceeded(q: quota.QuotaStatus) -> HTTPException:
     )
 
 
+def _partner_quota_exceeded() -> HTTPException:
+    limit = get_settings().partner_daily_quota
+    return HTTPException(
+        status_code=429,
+        detail={
+            "code": "PARTNER_QUOTA_EXCEEDED",
+            "message": f"Kuota harian sesi untuk kelompok mitra ({limit} sesi) habis. Coba lagi besok.",
+            "limit": limit,
+        },
+    )
+
+
 # ------------------------------------------------------------------ endpoint
 
 
-@router.post("/sessions", status_code=201, response_model=SessionOut, summary="Mulai sesi belajar baru (hasil akhir ditahan LOCKED)")
-def create_session(body: SessionCreate, user=Depends(current_user)):
-    """Mulai sesi: penjelasan tampil terbuka, hasil akhir ditahan (LOCKED)."""
-    topic = norm_topic(body.topic)
+def start_session(user: sqlite3.Row, topic: str, question: str, partner: str | None = None) -> tuple[sqlite3.Row, QuotaStatus]:
+    """Buat sesi LOCKED untuk `user`. Bila `partner` diisi, kuota harian partner ikut dipotong."""
+    topic = norm_topic(topic)
 
     with db.tx() as con:  # tolak lebih awal sebelum membayar panggilan AI
         q = quota.status(con, user)
+        if partner is not None and quota.partner_remaining(con, partner) == 0:
+            raise _partner_quota_exceeded()
     if q.remaining == 0:
         raise _quota_exceeded(q)
 
     try:
-        result = ai_client.generate(topic, body.question)
+        result = ai_client.generate(topic, question)
     except ai_client.AiError:
         raise HTTPException(status_code=503, detail="Layanan AI sedang tidak tersedia. Kuota tidak terpakai.")
 
@@ -161,6 +174,8 @@ def create_session(body: SessionCreate, user=Depends(current_user)):
     with db.tx() as con:
         if not quota.try_consume(con, user):  # cek ulang atomik (menutup race antar-request)
             raise _quota_exceeded(quota.status(con, user))
+        if partner is not None and not quota.partner_try_consume(con, partner):
+            raise _partner_quota_exceeded()  # rollback: kuota pengguna di atas ikut batal
         con.execute(
             "INSERT INTO sessions(id, user_id, topic, question, explanation, final_result, key_points) "
             "VALUES(?,?,?,?,?,?,?)",
@@ -168,7 +183,7 @@ def create_session(body: SessionCreate, user=Depends(current_user)):
                 sid,
                 user["id"],
                 topic,
-                body.question,
+                question,
                 result.explanation,
                 result.final_result,
                 json.dumps(result.key_points, ensure_ascii=False),
@@ -183,6 +198,13 @@ def create_session(body: SessionCreate, user=Depends(current_user)):
         )
         row = con.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
         q_after = quota.status(con, user)
+    return row, q_after
+
+
+@router.post("/sessions", status_code=201, response_model=SessionOut, summary="Mulai sesi belajar baru (hasil akhir ditahan LOCKED)")
+def create_session(body: SessionCreate, user=Depends(current_user)):
+    """Mulai sesi: penjelasan tampil terbuka, hasil akhir ditahan (LOCKED)."""
+    row, q_after = start_session(user, body.topic, body.question)
     return _session_out(row, user, q_after)
 
 
@@ -211,9 +233,8 @@ def get_session(sid: str, user=Depends(current_user)):
     return _session_out(load_own_session(sid, user), user)
 
 
-@router.post("/sessions/{sid}/checkpoint", response_model=CheckpointOut, summary="Kirim ringkasan pemahaman (logic checkpoint)")
-def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
-    """Logic checkpoint: tulis ulang intisari pemahaman. Lolos -> UNLOCKED; gagal -> kurangi percobaan."""
+def submit_checkpoint(sid: str, user: sqlite3.Row, summary: str) -> CheckpointOut:
+    """Logic checkpoint untuk sesi milik `user`. Lolos -> UNLOCKED; gagal -> kurangi percobaan."""
     s = get_settings()
     session = load_own_session(sid, user)
     if session["status"] == UNLOCKED:
@@ -235,7 +256,7 @@ def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
 
     # 2) Nilai. Bila penilai AI gagal, percobaan dikembalikan (bukan salah pengguna).
     try:
-        passed, feedback = evaluate(session, body.summary)
+        passed, feedback = evaluate(session, summary)
     except ai_client.AiError:
         with db.tx() as con:
             con.execute("UPDATE sessions SET attempts_used = attempts_used - 1 WHERE id=?", (sid,))
@@ -245,7 +266,7 @@ def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
     with db.tx() as con:
         con.execute(
             "INSERT INTO checkpoints(session_id, attempt_no, summary, passed, feedback) VALUES(?,?,?,?,?)",
-            (sid, attempt_no, body.summary, 1 if passed else 0, feedback),
+            (sid, attempt_no, summary, 1 if passed else 0, feedback),
         )
         if passed:
             con.execute("UPDATE sessions SET status='UNLOCKED' WHERE id=?", (sid,))
@@ -264,6 +285,12 @@ def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
         final_result=session["final_result"] if passed else None,
         export_enabled=passed and quota.can_export(user),
     )
+
+
+@router.post("/sessions/{sid}/checkpoint", response_model=CheckpointOut, summary="Kirim ringkasan pemahaman (logic checkpoint)")
+def checkpoint(sid: str, body: CheckpointIn, user=Depends(current_user)):
+    """Logic checkpoint: tulis ulang intisari pemahaman. Lolos -> UNLOCKED; gagal -> kurangi percobaan."""
+    return submit_checkpoint(sid, user, body.summary)
 
 
 @router.get("/sessions/{sid}/export", response_model=ExportOut, summary="Ekspor hasil akhir & catatan pemahaman (khusus Pro)")

@@ -4,7 +4,8 @@ Free : maks FREE_DAILY_QUOTA sesi/hari (default 5), validasi pemahaman standar, 
 Pro  : sesi tanpa batas harian + ekspor hasil akhir beserta catatan pemahaman.
 
 Konteks Validasi Pemahaman (downstream, customer-supplier) hanya bertanya lewat fungsi
-`status`, `try_consume`, dan `can_export` di sini. Tabel `usage` tidak disentuh konteks lain.
+`status`, `try_consume`, `partner_remaining`, `partner_try_consume`, dan `can_export` di sini.
+Tabel `usage` dan `partner_usage` tidak disentuh konteks lain.
 """
 from __future__ import annotations
 
@@ -59,6 +60,21 @@ def try_consume(con: sqlite3.Connection, user: sqlite3.Row) -> bool:
         "INSERT INTO usage(user_id, day, sessions) VALUES(?,?,1) "
         "ON CONFLICT(user_id, day) DO UPDATE SET sessions = sessions + 1 WHERE usage.sessions < ?",
         (user["id"], day, get_settings().free_daily_quota),
+    )
+    return cur.rowcount == 1
+
+
+def partner_remaining(con: sqlite3.Connection, partner: str) -> int:
+    row = con.execute("SELECT sessions FROM partner_usage WHERE partner=? AND day=?", (partner, today_wib())).fetchone()
+    return max(0, get_settings().partner_daily_quota - (row[0] if row else 0))
+
+
+def partner_try_consume(con: sqlite3.Connection, partner: str) -> bool:
+    """Pakai satu kuota harian kelompok mitra secara atomik. False bila sudah habis."""
+    cur = con.execute(
+        "INSERT INTO partner_usage(partner, day, sessions) VALUES(?,?,1) "
+        "ON CONFLICT(partner, day) DO UPDATE SET sessions = sessions + 1 WHERE partner_usage.sessions < ?",
+        (partner, today_wib(), get_settings().partner_daily_quota),
     )
     return cur.rowcount == 1
 
